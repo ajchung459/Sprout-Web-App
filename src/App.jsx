@@ -2,31 +2,66 @@
 import "./App.css";
 
 function App() {
+
+  // This function is called when a mode button is clicked.
+  // "mode" is the name of the selected mode (e.g. "Breathing")
+  function changeMode(mode) {
+
+    // Send an HTTP POST request to the Python backend.
+    //
+    // ${mode} inserts the selected mode into the URL.
+    // For example, if mode = "Breathing":
+    // /mode/${mode} becomes /mode/Breathing
+    //
+    // Vite forwards this request to the Python server (Uvicorn) through the proxy in vite.config.js.
+    fetch(`/mode/${mode}`, {
+      method: "POST"
+    })
+
+    // Once the backend responds, convert its JSON response into a JavaScript object.
+    .then(response => response.json())
+
+    // Print the response in the BROWSER console.
+    // Example: {mode: "Breathing", command: "BREATHE"}
+    .then(data => console.log(data))
+
+    .catch(error => console.log(error));
+  }
+
   return (
     <div className="app">
       <h1>Sprout GUI</h1>
 
+      <div className="top">
+        <div className="camera">
+          <p>Person Present: <span className="dot"></span></p>
+          <div className="cameraBox">Camera</div>
+        </div>
 
-<div className="top">
-  <div className="camera">
-    <p>Person Present: <span className="dot"></span></p>
-    <div className="cameraBox">Camera</div>
-  </div>
+        <div className="sprout">
+          <p>Sprout</p>
+          <div className="spriteBox"></div>
+        </div>
 
-  <div className="sprout">
-    <p>Sprout</p>
-    <div className="spriteBox"></div>
-  </div>
+        <div className="modes">
+          {/* When clicked, call changeMode() with the mode name. */}
+          <button onClick={() => changeMode("Breathing")}>
+            Breathing
+          </button>
 
-  <div className="modes">
-    <button>Breathing</button>
-    <button>Greeting</button>
-    <button>Idle</button>
-    <button>Playing</button>
-  </div>
-</div>
+          <button onClick={() => changeMode("Greeting")}>
+            Greeting
+          </button>
 
+          <button onClick={() => changeMode("Idle")}>
+            Idle
+          </button>
 
+          <button onClick={() => changeMode("Playing")}>
+            Playing
+          </button>
+        </div>
+      </div>
 
       <div className="bottom">
         <div className="log">
