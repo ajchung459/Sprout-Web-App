@@ -28,6 +28,9 @@ dist-ssr
 __pycache__/
 *.pyc
 
+# Downloaded Vosk speech recognition models
+models/
+
 # Node / React
 node_modules/
 dist/

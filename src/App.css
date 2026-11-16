@@ -1,179 +1,299 @@
 
+/* Main application layout. */
 .app {
-  max-width: 1100px;
-  margin: 30px auto;
-  padding: 20px;
-}
-
-h1 {
-  margin-bottom: 25px;
-}
-
-h3 {
-  margin-top: 0;
-  font-size: 17px;
-}
-
-.top {
-  display: flex;
-  gap: 20px;
-  margin-bottom: 20px;
-  align-items: stretch;
-}
-
-
-.bottom {
-  display: grid;
-  grid-template-columns: 1fr 2fr;
-  gap: 15px;
-}
-
-.camera {
-  background: #ddd;
-  padding: 15px;
-  flex: 2;
-  min-width: 0;
-}
-
-.modes {
-  flex: 1.5;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  min-width: 0;
-}
-
-.log, .settings {
-  background: #f5f5f5;
-  padding: 15px;
-  border: 1px solid #ddd;
-}
-
-.camera p {
-  font-size: 13px;
-  margin-top: 0;
-}
-
-.cameraBox {
-  height: 250px;
-  background: #d8d8d8;
-  display: flex;
-  justify-content: center;
-  align-items: center;
-}
-
-.modes {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-button {
-  padding: 12px;
-  border: 1px solid #bbb;
-  background: #d1d1d1;
+  width: min(1400px, 95%); /* Uses 95% of the available width, but never exceeds 1400 pixels. */
+  margin: 0 auto; /* Centers the application horizontally. */
+  padding: 24px 0 40px; 
+  font-family: Arial, sans-serif;
   color: #222;
-  font-size: 14px;
-  border-radius: 3px;
 }
 
-button:disabled {
-  opacity: 1;
-  cursor: default;
+.app h1 {
+  margin: 0 0 24px; /* Adds spacing below the heading. */
+  font-size: 32px;
 }
 
-.modes button {
+/* Top section : camera, Sprout preview, and mode buttons. */
+.top {
+  display: grid;
+  /* Creates three columns with relative widths.
+     fr represents a fraction of the available space.
+     The camera receives the most space, followed by the mode buttons and sprite. */
+  grid-template-columns: 1.7fr 0.9fr 1fr;
+  gap: 24px;
+  align-items: stretch; /* Makes items stretch to fill the row height. */
+}
+
+/* Shared styling for the camera and Sprout preview panels. */
+.camera,
+.sprout {
+  background-color: #dedede;
+  padding: 20px;
+  min-width: 0; /* Allows grid items to shrink below their content's default minimum width */
+}
+
+/* Direct children of the camera and sprite panels. */
+.camera > p,
+.sprout > p {
+  margin: 0 0 16px;
+  text-align: center;
+}
+
+/* Person detection indicator. */
+.personStatus {
+  display: flex; /* Arranges the text and indicator in a row. */
+  align-items: center; /* Vertically centers the items. */
+  justify-content: center; /* Horizontally centers the group. */
+  gap: 6px; /* Space between the label, dot, and status. */
+  flex-wrap: wrap; /* Allows items to move to another line if necessary. */
+}
+
+.dot {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  flex-shrink: 0; /* Prevents the circle from shrinking. */
+}
+
+/* Green indicator when a person is detected. */
+.detected {
+  background-color: #22c55e;
+}
+
+/* Gray indicator when no person is detected or the camera is unavailable. */
+.notDetected {
+  background-color: #9ca3af;
+}
+
+/* Camera display area. */
+.cameraBox {
   width: 100%;
+  height: 350px; /* Keeps the camera area at a consistent height. */
+  background-color: #d5d5d5;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
 }
 
-.log {
-  min-height: 300px;
+.cameraFeed {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
 }
 
-.settings {
+.cameraBox p {
+  margin: 0;
+}
+
+/* Sprout sprite placeholder. */
+.sprout {
+  display: flex;
+  flex-direction: column;
+}
+
+.spriteBox {
+  flex: 1;
+  min-height: 350px;
+}
+
+/* Mode selection buttons. */
+.modes {
   display: flex;
   flex-direction: column;
   gap: 12px;
 }
 
+.modes button {
+  flex: 1;
+  min-height: 60px;
+  border: 1px solid #bcbcbc;
+  border-radius: 4px;
+  background-color: #dedede;
+  font-size: 17px;
+  color: #222;
+  cursor: pointer;
+}
+
+.modes button:hover {
+  background-color: #cecece;
+}
+
+/* Highlights the mode currently selected in Python. */
+.modes button.activeMode {
+  background-color: #bdd8c5;
+  border-color: #659c74;
+  font-weight: bold;
+}
+
+/* Backend error message. */
+.errorMessage {
+  margin-top: 16px;
+  padding: 12px;
+  border: 1px solid #dca3a3;
+  border-radius: 4px;
+  color: #8b2020;
+  background-color: #fff2f2;
+}
+
+/* Bottom section : log on the left and settings on the right. */
+.bottom {
+  display: grid;
+  grid-template-columns: 1fr 1.8fr;
+  gap: 20px;
+  margin-top: 24px;
+  align-items: start;
+}
+
+/* Activity log panel. */
+.log {
+  background-color: #f4f4f4;
+  border: 1px solid #dedede;
+  padding: 18px;
+  min-width: 0;
+
+  /* Keeps the log panel the same size regardless of how many messages arrive. */
+  height: 360px;
+  box-sizing: border-box;
+
+  display: flex;
+  flex-direction: column;
+}
+
+.log h3 {
+  margin: 0 0 12px;
+  font-size: 18px;
+  flex-shrink: 0;
+}
+
+/* Scrollable area for recent log messages. */
+.logEntries {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  background-color: #f4f4f4;
+  padding: 8px 4px;
+  font-family: monospace;
+  font-size: 12px;
+}
+
+.logEntries p {
+  margin: 0 0 9px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.logTime {
+  color: #666;
+}
+
+.emptyLog {
+  color: #777;
+}
+
+/* Settings and presets section. */
+.settings {
+  background-color: #dedede;
+  padding: 20px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
 .buttons {
   display: flex;
-  gap: 10px;
+  gap: 14px;
 }
 
 .buttons button {
   flex: 1;
 }
 
-input[type="text"], select {
-  padding: 10px;
-  border: 1px solid #bbb;
-  background: #fff;
-  width: 100%;
+.settings button,
+.settings input,
+.settings select {
   box-sizing: border-box;
-  font-size: 14px;
+  min-height: 44px;
+  padding: 10px;
+  font-size: 15px;
+}
+
+.settings input[type="text"],
+.settings select {
+  width: 100%;
+}
+
+.settings button {
+  border: 1px solid #bcbcbc;
+  border-radius: 4px;
+  background-color: #d0d0d0;
 }
 
 .triggers {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 16px;
 }
 
-.triggers span {
-  font-size: 12px;
+.triggers input,
+.triggers select {
+  flex: 1;
+  min-width: 0;
 }
 
 .parameters {
-  background: #ddd;
-  padding: 15px;
+  background-color: #d5d5d5;
+  padding: 14px;
+}
+
+.parameters h3 {
+  margin: 0 0 16px;
 }
 
 .slider {
   display: flex;
   align-items: center;
-  gap: 15px;
-  margin: 10px 0;
+  gap: 16px;
+  margin-top: 12px;
 }
 
 .slider label {
-  width: 65px;
-  font-size: 13px;
+  min-width: 70px;
 }
 
 .slider input {
   flex: 1;
-  accent-color: #888;
 }
 
-@media (max-width: 700px) {
-  .top, .bottom {
+/* Adjust layout for smaller screens. */
+@media (max-width: 850px) {
+  .top {
+    grid-template-columns: 1fr;
+  }
+
+  .modes {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .modes button {
+    min-height: 60px;
+  }
+
+  .bottom {
     grid-template-columns: 1fr;
   }
 
   .triggers {
     flex-direction: column;
   }
+
+  .triggers input,
+  .triggers select {
+    width: 100%;
+  }
 }
-
-
-.sprout {
-  background: #ddd;
-  padding: 15px;
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-}
-
-.sprout p {
-  font-size: 13px;
-  margin: 0 0 10px;
-}
-
-.spriteBox {
-  flex: 1;
-  width: 100%;
-  min-height: 180px;
-}
-
