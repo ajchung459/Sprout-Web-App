@@ -1,9 +1,10 @@
-
 import asyncio # Asyncio : lets the camera streaming endpoint wait without blocking the server
 from contextlib import asynccontextmanager # Manages startup and shutdown of FastAPI
 from fastapi import FastAPI, HTTPException # Creates API endpoints and handles request errors
 from fastapi.responses import StreamingResponse # Sends camera frames continuously to React
+from pydantic import BaseModel, Field # Describes and automatically checks the data React sends
 
+import presets # Saves and loads presets (presets.py)
 from sprout_controller import SproutController # Imports Sprout's existing controller logic
 
 controller = SproutController() # Creates one controller shared by all API endpoints - this ensures that the camera and Arduino are managed by the same controller.
@@ -92,6 +93,94 @@ def get_logs():
     """
     return {"logs": controller.get_logs()}
 
+class PresetIn(BaseModel):
+    """
+    The shape of a preset sent by React.
+    FastAPI checks every incoming request against this automatically 
+    and rejects it with an error if something is missing or out of range.
+    """
+    name: str = Field(min_length=1, max_length=40)
+    words: list[str] = [] # Any of these spoken words triggers the preset
+    gestures: list[str] = [] # Any of these gestures triggers the preset
+    speed: int = Field(ge=1, le=10) # ge = greater or equal, le = less or equal
+    duration: int = Field(ge=1, le=10)
+
+@app.get("/presets")
+def get_presets():
+    """
+    Returns every saved preset (used to fill the Saved presets dropdown).
+    """
+    return {"presets": presets.list_presets()}
+
+@app.post("/presets")
+def save_preset(preset: PresetIn):
+    """
+    Creates a preset, or updates the one with the same name.
+    """
+    name = preset.name.strip()
+
+    if not name:
+        raise HTTPException(status_code=400, detail="Name cannot be blank")
+
+    # Clean the words: lowercase, trim extra spaces, drop blanks and repeats.
+    # Phrases such as "good morning" are allowed.
+    words = []
+    for word in preset.words:
+        word = " ".join(word.lower().split())
+
+        if len(word) > 40:
+            raise HTTPException(status_code=400, detail=f'"{word}" is too long')
+
+        if word and word not in words:
+            words.append(word)
+
+    # Only gestures that Sprout can actually recognize are accepted.
+    valid_gestures = {gesture["id"] for gesture in presets.GESTURES}
+    gestures = []
+    for gesture in preset.gestures:
+        if gesture not in valid_gestures:
+            raise HTTPException(status_code=400, detail=f"Unknown gesture: {gesture}")
+
+        if gesture not in gestures:
+            gestures.append(gesture)
+
+    if not words and not gestures:
+        raise HTTPException(status_code=400, detail="Add at least one word or gesture")
+
+    if len(words) > 20:
+        raise HTTPException(status_code=400, detail="A preset can have at most 20 words")
+
+    data = {
+        "name": name,
+        "words": words,
+        "gestures": gestures,
+        "speed": preset.speed,
+        "duration": preset.duration
+    }
+
+    try:
+        saved = presets.save_preset(data)
+    except ValueError as error:
+        raise HTTPException(status_code=409, detail=str(error)) # 409 = conflict
+
+    return {"preset": saved}
+
+@app.delete("/presets/{name}")
+def delete_preset(name: str):
+    """
+    Deletes a preset by name.
+    """
+    if not presets.delete_preset(name):
+        raise HTTPException(status_code=404, detail="Present not found")
+
+    return {"deleted": name}
+
+@app.get("/gestures")
+def get_gestures():
+    """
+    Returns every gesture Sprout can recognize (used to fill the Recognized gestures dropdown).
+    """
+    return {"gestures": presets.GESTURES}
 
 async def camera_frames():
     """
