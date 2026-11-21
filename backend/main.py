@@ -5,7 +5,8 @@ from fastapi.responses import StreamingResponse # Sends camera frames continuous
 from pydantic import BaseModel, Field # Describes and automatically checks the data React sends
 
 import presets # Saves and loads presets (presets.py)
-from sprout_controller import SproutController # Imports Sprout's existing controller logic
+import vocabulary # Checks that words can be recognized by Vosk (vocabulary.py)
+from sprout_controller import SproutController, MODEL_PATH # Imports Sprout's existing controller logic and the location of the Vosk model
 
 controller = SproutController() # Creates one controller shared by all API endpoints - this ensures that the camera and Arduino are managed by the same controller.
 
@@ -39,9 +40,7 @@ def home():
     """
     Basic endpoint for checking whether the backend is responding.
 
-    RETURNS :
-    dict
-        A message confirming that the backend is running.
+    Returns: dict -- A message confirming that the backend is running.
     """
     return {"message": "Sprout backend running"}
 
@@ -149,6 +148,14 @@ def save_preset(preset: PresetIn):
 
     if len(words) > 20:
         raise HTTPException(status_code=400, detail="A preset can have at most 20 words")
+
+    # Reject words the speech recognizer does not know.
+    # If the model could not be used, this returns None and the check is skipped.
+    unknown = vocabulary.find_unknown_words(words, MODEL_PATH)
+
+    if unknown:
+        listed = ", ".join(f'"{word}"' for word in unknown)
+        raise HTTPException(status_code=400, detail=f"Sprout can't recognize: {listed}. Check the spelling or try a different word.")
 
     data = {
         "name": name,

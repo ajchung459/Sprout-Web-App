@@ -67,7 +67,7 @@ def save_preset(preset):
     already uses any of this preset's words or gestures, a ValueError is 
     raised instead of overwriting anything.
     
-    Parameters: preset : dict -- Must contain name, words (list), gestures (list), speed, duration.
+    Parameters: preset (dict) -- Must contain name, words (list), gestures (list), speed, duration.
     
     Returns: dict -- The preset that was stored.
     """
