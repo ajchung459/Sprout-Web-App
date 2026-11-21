@@ -30,6 +30,27 @@ function App() {
   // Tracks the newest log entry to avoid scrolling on every status update - persists between renders
   const latestLogRef = useRef(null);
 
+  // ----- Preset form -----
+
+  // Presets saved in the backend (fills the saved presets dropdown).
+  const [presets, setPresets] = useState([]);
+
+  // Gestures Sprout can recognize, as {id, label} (fills the gestures dropdown).
+  const [gestureOptions, setGestureOptions] = useState([]);
+
+  // Name of the preset chosen in the saved presets dropdown. "" means a new, unsaved preset.
+  const [selectedPresetName, setSelectedPresetName] = useState("");
+
+  // Current contents of the form fields.
+  const [presetName, setPresetName] = useState("");
+  const [vocabularyText, setVocabularyText] = useState(""); // Raw text such as "hello", "hi"
+  const [selectedGestures, setSelectedGestures] = useState([]); // Gesture ids such as "left_hand_up"
+  const [speed, setSpeed] = useState(5);
+  const [duration, setDuration] = useState(5);
+
+  // Message shown under the Save button: {text, kind} where kind is "error" or "success"
+  const [formMessage, setFormMessage] = useState(null);
+
   useEffect(() => {
     let active = true; // Prevents requests from updating state after cleanup.
 
@@ -167,6 +188,168 @@ function App() {
       });
   }
 
+  // ----- Preset form functions -----
+
+  // Fetches the saved presets and the recognized gestures once, when the page loads.
+  useEffect(() => {
+    loadPresets();
+
+    fetch("/gestures")
+      .then(response => {
+        if (!response.ok) {
+          throw new Error("Failed to load gestures");
+        }
+
+        return response.json();
+      })
+      .then(data => {
+        setGestureOptions(Array.isArray(data.gestures) ? data.gestures : []);
+      })
+      .catch(error => console.error(error));
+  }, []);
+
+  // Fetches every saved preset from Python and stores it in state.
+  function loadPresets() {
+    return fetch("/presets")
+      .then(response => {
+        if (!response.ok) {
+          throw new Error("Failed to load presets")
+        }
+
+        return response.json();
+      })
+      .then(data => {
+        setPresets(Array.isArray(data.presets) ? data.presets : []);
+      })
+      .catch(error => {
+        console.error(error);
+        setFormMessage({text: "Could not load saved presets.", kind: "error"});
+      });
+  }
+
+  // Turns the vocabulary text into a list of words.
+  // "hello", "hi", "hey" -> ["hello", "hi", "hey"]
+  function parseVocabulary(text) {
+    // Finds every piece of text between a pair of quotes.
+    // Straight quotes " and curly quotes “ ” are both accepted.
+    const quoted = [...text.matchAll(/["“”]([^"“”]+)["“”]/g)].map(match => match[1].trim());
+
+    // If the user typed no quotes at all, split on commas instead.
+    const words = quoted.length > 0 ? quoted : text.split(",").map(word => word.trim());
+
+    return words.filter(word => word !== "");
+  }
+
+  // The reverse: turns a list of words into text for the vocabulary box.
+  // ["hello", "hi", "hey"] -> "hello", "hi", "hey"
+  function formatVocabulary(words) {
+    return words.map(word => `"${word}"`).join(", ");
+  }
+
+  // Empties the form so a new preset can be created.
+  function clearForm() {
+    setSelectedPresetName("");
+    setPresetName("");
+    setVocabularyText("");
+    setSelectedGestures([]);
+    setSpeed(5);
+    setDuration(5);
+  }
+
+  // Called when the Saved presets dropdown changes.
+  // Loads the chosen preset into the form, or clears the form for "".
+  function selectPreset(name) {
+    setFormMessage(null);
+
+    const preset = presets.find(item => item.name === name);
+
+    if (!preset) {
+      clearForm();
+      return;
+    }
+
+    setSelectedPresetName(preset.name);
+    setPresetName(preset.name);
+    setVocabularyText(formatVocabulary(preset.words));
+    setSelectedGestures(preset.gestures);
+    setSpeed(preset.speed);
+    setDuration(preset.duration);
+  }
+
+  // Checks or unchecks one gesture in the multi-select.
+  function toggleGesture(gestureId) {
+    setSelectedGestures(previous =>
+      previous.includes(gestureId)
+        ? previous.filter(id => id !== gestureId) // Remove it
+        : [...previous, gestureId] // Add it
+    );
+  }
+
+  // Turns an error response from Python into a readable sentence.
+  function describeError(data, status) {
+    if (typeof data.detail === "string") {
+      return data.detail; // Error messages written in main.py
+    }
+
+    if (Array.isArray(data.detail)) {
+      return "Some of the values are not valid."; // Automatic FastAPI validation errors (422)
+    }
+
+    return `Could not save the preset (error ${status}).`;
+  }
+
+  // Called when the save button is clicked: sends the form to Python.
+  function savePreset() {
+    const name = presetName.trim();
+    const words = parseVocabulary(vocabularyText);
+
+    if(!name) {
+      setFormMessage({text: "Give the preset a name.", kind: "error"});
+      return;
+    }
+
+    if(words.length === 0 && selectedGestures.length === 0) {
+      setFormMessage({text: "Add at least one word or gesture.", kind: "error"});
+      return;
+    }
+
+    fetch("/presets", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({
+        name,
+        words,
+        gestures: selectedGestures,
+        speed,
+        duration
+      })
+    })
+      .then(async response => {
+        // The reply is JSON whether it worked or not.
+        const data = await response.json().catch(() => ({}));
+
+        if (!response.ok) {
+          throw new Error(describeError(data, response.status));
+        }
+
+        return data;
+      })
+      .then(data => {
+        // Show exactly what Python stored (words are lowercased and cleaned up there).
+        setSelectedPresetName(data.preset.name);
+        setPresetName(data.preset.name);
+        setVocabularyText(formatVocabulary(data.preset.words));
+        setSelectedGestures(data.preset.gestures);
+        setFormMessage({text: `Saved "${data.preset.name}".`, kind: "success"});
+
+        return loadPresets(); // Refresh the dropdown
+      })
+      .catch(error => {
+        console.error(error);
+        setFormMessage({text: error.message, kind: "error"});
+      });
+  }
+
   // Stores the current mode reported by the Python backend.
   // Used to highlight the corresponding mode button.
   const selectedMode = sproutStatus.mode;
@@ -300,34 +483,72 @@ function App() {
         <div className="settings">
           <div className="buttons">
             <button disabled>Preview</button>
-            <button disabled>Save</button>
+            <button onClick={savePreset}>Save</button>
           </div>
 
+          {/* Success or error message from the last Save. */}
+          {formMessage && (
+            <p className={`formMessage ${formMessage.kind}`}>
+              {formMessage.text}
+            </p>
+          )}
+
+          {/* value + onChange connect the box to the presetName variable */}
           <input
             type="text"
-            placeholder="Name preset"
-            disabled
+            placeholder="Preset name"
+            maxLength={40}
+            value={presetName}
+            onChange={event => setPresetName(event.target.value)}
           />
 
-          {/* defaultValue="" selects the placeholder option initially. */}
-          <select disabled defaultValue="">
+          {/* Choosing the first option ("") clears the form for a new preset. */}
+          <select 
+            value={selectedPresetName}
+            onChange={event => selectPreset(event.target.value)}
+          >
             <option value="">Saved presets</option>
+            {presets.map(preset => (
+              <option key={preset.name} value={preset.name}>
+                {preset.name}
+              </option>
+            ))}
           </select>
 
           <div className="triggers">
             <input
               type="text"
-              placeholder="Vocabulary"
-              disabled
+              placeholder={'Vocabulary: "hello", "hi"'}
+              value={vocabularyText}
+              onChange={event => setVocabularyText(event.target.value)}
             />
 
             <span>OR</span>
 
-            <select disabled defaultValue="">
-              <option value="">Recognized gestures</option>
-              <option>Left hand up</option>
-              <option>Right hand up</option>
-            </select>
+            {/* A dropdown made from <details>, with a checkbox for each gesture. */}
+            <details className="multiSelect">
+              <summary>
+                {selectedGestures.length === 0
+                  ? "Recognized gestures"
+                  : gestureOptions
+                    .filter(gesture => selectedGestures.includes(gesture.id))
+                    .map(gesture => gesture.label)
+                    .join(", ")}
+              </summary>
+
+              <div className="multiSelectOptions">
+                {gestureOptions.map(gesture => (
+                  <label key={gesture.id}>
+                    <input
+                      type="checkbox"
+                      checked={selectedGestures.includes(gesture.id)}
+                      onChange={() => toggleGesture(gesture.id)}
+                    />
+                    {gesture.label}
+                  </label>
+                ))}
+              </div>
+            </details>
           </div>
 
           <div className="parameters">
@@ -335,12 +556,14 @@ function App() {
 
             <div className="slider">
               <label>Speed</label>
-              <input type="range" min="1" max="10" disabled />
+              <input type="range" min="1" max="10" value={speed} onChange={event => setSpeed(Number(event.target.value))} />
+              <span className="sliderValue">{speed}</span>
             </div>
 
             <div className="slider">
               <label>Duration</label>
-              <input type="range" min="1" max="10" disabled />
+              <input type="range" min="1" max="10" value={duration} onChange={event => setDuration(Number(event.target.value))} />
+              <span className="sliderValue">{duration}</span>
             </div>
           </div>
         </div>

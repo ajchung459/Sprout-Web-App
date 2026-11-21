@@ -13,7 +13,9 @@ export default defineConfig({
       "/mode": "http://127.0.0.1:8000",
       "/status": "http://127.0.0.1:8000",
       "/logs": "http://127.0.0.1:8000",
-      "/video": "http://127.0.0.1:8000"
+      "/video": "http://127.0.0.1:8000",
+      "/presets": "http://127.0.0.1:8000",
+      "/gestures": "http://127.0.0.1:8000"
     }
   }
 });
