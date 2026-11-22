@@ -6,9 +6,24 @@ from pathlib import Path # Path : builds the location of presets.json
 # presets.json is created in the same folder as this file.
 PRESETS_FILE = Path(__file__).resolve().parent / "presets.json"
 
+# Created after the starter preset is added the first time, so that a preset
+# the user deletes is never added back.
+SEEDED_MARKER = Path(__file__).resolve().parent / ".presets_seeded"
+
 # FastAPI can handle several requests at the same time (in different threads).
 # The lock makes sure only one of them reads/writes the file at any moment.
 _lock = threading.Lock()
+
+# Goes up by one every time a preset is saved or deleted.
+# The controller compares it to know when its vocabulary is out of date.
+_version = 0
+
+def _bump_version():
+    """
+    Records that the presets changed. Called while holding the lock.
+    """
+    global _version
+    _version += 1
 
 # Every guesture Sprout can recognize.
 # "id" is the label produced by get_pose_label() in the sprout_controller.py.
@@ -20,7 +35,7 @@ GESTURES = [
 
 def _read_all():
     """
-    Loads every saved preset from the file
+    Loads every saved preset from the file.
     
     Returns: dict -- {preset name: preset dictionary}. Empty if the file does not exist yet.
     """
@@ -88,6 +103,7 @@ def save_preset(preset):
 
         data[preset["name"]] = preset
         _write_all(data)
+        _bump_version()
 
     return preset
 
@@ -105,5 +121,96 @@ def delete_preset(name):
 
         del data[name]
         _write_all(data)
+        _bump_version()
 
     return True
+
+def get_version():
+    """
+    Returns the current preset version number
+    """
+    return _version
+
+def all_words():
+    """
+    Returns every word or phrase used by any preset (no repeats).
+    The controller adds these to the speed recognizer's vocabulary.
+    """
+    with _lock:
+        data = _read_all()
+
+    words = []
+
+    for preset in data.values():
+        for word in preset.get("words", []):
+            if word not in words:
+                words.append(word)
+
+    return words
+
+def find_by_gesture(gesture):
+    """
+    Returns the preset triggered by this gesture id (e.g. "left_hand_up), 
+    or None if no preset uses it.
+    """
+    with _lock:
+        data = _read_all()
+
+    for preset in data.values():
+        if gesture in preset.get("gestures", []):
+            return preset
+
+    return None
+
+def find_by_text(text):
+    """
+    Returns the preset whose word or phrase appears in the recognized speech, 
+    or None. If several match, the longest word wins.
+
+    Matches whole words only: "hi" matches "hi there" but not "this".
+    """
+    with _lock:
+        data = _read_all()
+
+    padded = f" {text} " # Spaces on both sides make whole-word matching possible
+    best_preset = None
+    best_length = 0
+
+    for preset in data.values():
+        for word in preset.get("words", []):
+            if f" {word} " in padded and len(word) > best_length:
+                best_preset = preset
+                best_length = len(word)
+
+    return best_preset
+
+# Presets created the first time Sprout runs.
+DEFAULT_PRESETS = [
+    {"name": "greet", "words": ["greet"], "gestures": [], "speed": 5, "duration": 5}
+]
+
+def seed_defaults():
+    """
+    Adds the starter presets the first time this runs, then never again.
+    If the user later edits or deletes them, that is respected.
+    A starter is skipped if a preset with its name or one of its words already exists.
+    To get the starters back, delete the file backend/.presets_seeded and restart.
+    """
+    if SEEDED_MARKER.exists():
+        return
+
+    with _lock:
+        data = _read_all()
+        used_words = {word for preset in data.values() for word in preset.get("words", [])}
+
+        for default in DEFAULT_PRESETS:
+            if default["name"] in data or used_words & set(default["words"]):
+                continue
+
+            data[default["name"]] = dict(default) # dict() makes a copy
+            used_words.update(default["words"])
+
+        _write_all(data)
+        _bump_version()
+
+    SEEDED_MARKER.write_text("seeded")

@@ -1,4 +1,3 @@
-
 import cv2 # OpenCV : captures camera frames, draws texts, displays video
 import json # JSON : parses Vosk speech recognition results - converts JSON strings from Vosk into Python dictionaries
 import queue # Thread-safe queue for microphone audio processing and mode requests
@@ -12,8 +11,10 @@ from collections import deque # Deque : stores a limited number of recent log me
 from vosk import Model, KaldiRecognizer # Vosk : performs speech recognition on microphone audio using a pre-trained model
 # Model loads the speech recognition model.
 # KaldiRecognizer processes audio using that model.
+import presets # Saved presets: which words and gestures trigger which speed and duration
 
-PORT = "/dev/cu.usbmodem11301" # Must match the port of the Arduino (check Arduino IDE -> Tools -> Port)
+
+PORT = "/dev/cu.usbmodem1101" # Must match the port of the Arduino (check Arduino IDE -> Tools -> Port)
 BAUD = 9600 # Serial communication speed measured in bits per second (Must match Arduino's baud rate)
 
 CAM_INDEX = 0 # Default camera
@@ -31,6 +32,18 @@ STATE_IDLE = "IDLE"
 STATE_BREATHING = "BREATHING"
 STATE_GREETING = "GREETING"
 STATE_PLAYING = "PLAYING"
+
+# Set to True once the Arduino sketch understands "ACT <speed> <duration>"
+# While False, a preset sends the existing GREET command, and Python times the hold itself.
+ACT_SUPPORTED = False
+
+# Timing in seconds. These match the Arduino's sketch's timings, plus a small margin.
+EXHALE_S = 1.6 # Time the Arduino takes to deflate
+GREET_S = 2.4 # The Arduino's GREET inflates for 2.2 seconds
+HOLD_PER_UNIT_S = 1.0 # Each unit of a preset's duration is this many seconds of holding
+
+# Voice commands that always exist. Presets cannot use these words.
+BASE_WORDS = ["stop"]
 
 # SproutController groups Sprout's hardware resources, current state, and interaction logic into one object.
 # 
@@ -51,6 +64,9 @@ class SproutController:
         self.pose = None # MediaPipe pose estimator
         self.audio_stream = None # Microphone audio stream
         self.rec = None # Vosk speech recognizer
+        self.model = None # Vosk speech model (loaded once, then reused)
+        self.presets_version = -1 # Version of the presets the recognizer's vocabulary was built from
+        self.scheduled = [] # Actions to run later, as (time to run, function)
 
         self.mp_pose = mp.solutions.pose # Pose estimation model from MediaPipe
         self.mp_drawing = mp.solutions.drawing_utils # Draws the pose landmarks on the webcam image for visualization
@@ -192,18 +208,14 @@ class SproutController:
 
     # Sends a command to the arduino
     # This prevents different parts of the program from accidentally implementing different sending behavior.
-    def send(self, cmd: bytes, force=False):
+    def send(self, cmd: bytes, force=False, allow_repeat=False):
         """
         Sends a command to the Arduino over serial.
         If force is False, it will not send the command if it was sent recently or if it is the same as the last command sent.
 
-        PARAMETERS :
-        cmd : bytes
-            The command to send to the Arduino, as a bytes object.
-            b prefix indicates bytes rather than normal Python string
-            \n marks the end of a command
-        force : bool, optional
-            If True, the command will be sent regardless of cooldown or repetition. Default is False.
+        PARAMETERS:
+        cmd (bytes) -- The command to send to the Arduino, as a bytes object. b prefix indicates bytes rather than normal Python string. \n marks the end of a command
+        force (bool, optional) -- If True, the command will be sent regardless of cooldown or repetition. Default is False.
         """
         now = time.time()
         text = cmd.decode().strip() # Converts bytes to string and removes whitespace
@@ -213,7 +225,7 @@ class SproutController:
         if not force:
             if now - self.last_command_time < COMMAND_COOLDOWN_S:
                 return False
-            if text == self.last_command:
+            if text == self.last_command and not allow_repeat:
                 return False
 
         if self.ser is None or not self.ser.is_open:
@@ -232,17 +244,12 @@ class SproutController:
         """
         Classifies the user's gesture/pose based on the positions of the wrists and shoulders.
 
-        PARAMETERS :
-        landmarks : list of mediapipe.framework.formats.landmark_pb2.NormalizedLandmark
-            The list of landmarks estimated by MediaPipe Pose.
-        img_h : int
-            The height of the image in pixels.
-        img_w : int
-            The width of the image in pixels.
+        Parameters:
+        landmarks (list of mediapipe.framework.formats.landmark_pb2.NormalizedLandmark) -- The list of landmarks estimated by MediaPipe Pose.
+        img_h (int) -- The height of the image in pixels.
+        img_w (int) -- The width of the image in pixels.
 
-        RETURNS :
-        str
-            The label of the detected pose
+        Returns: str -- The label of the detected pose
         """
         def to_xy(lm):
             """
@@ -281,15 +288,11 @@ class SproutController:
         """
         Callback function for processing microphone audio.
 
-        PARAMETERS :
-        indata : numpy.ndarray
-            The audio data captured from the microphone.
-        frames : int
-            The number of frames in the audio block.
-        time_info : dict
-            Timing information for the audio callback.
-        status : sounddevice.CallbackFlags
-            Status flags indicating if there were any issues with the audio input.
+        PARAMETERS:
+        indata (numpy.ndarray) -- The audio data captured from the microphone.
+        frames (int) -- The number of frames in the audio block.
+        time_info (dict) -- Timing information for the audio callback.
+        status (sounddevice.CallbackFlags) -- Status flags indicating if there were any issues with the audio input.
         """
         if status:
             print("AUDIO STATUS:", status)
@@ -309,6 +312,38 @@ class SproutController:
             except queue.Empty: # no more audio blocks remain.
                 break
 
+    def build_recognizer(self):
+        """
+        Creates the Vosk recognizer with the built-in voice commands plus
+        every word is used by a saved preset.
+
+        The speech model is loaded the first time (slow) and reused afterwards.
+        Called when listening starts and whenever the presets change.
+        """
+        if self.model is None:
+            if not MODEL_PATH.is_dir():
+                raise RuntimeError(f"Vosk model not found: {MODEL_PATH}")
+
+            self.model = Model(str(MODEL_PATH)) # Loads Vosk model
+
+        # Read the version BEFORE the words, so a preset saved in between
+        # makes the numbers differ and triggers another rebuild.
+        version = presets.get_version()
+
+        words = list(BASE_WORDS)
+
+        for word in presets.all_words():
+            if word not in words:
+                words.append(word)
+
+        words.append("[unk]") # [unk] indicates unknown words
+
+        # json.dumps turns the list into the text Vosk expects: ["stop", ...]
+        self.rec = KaldiRecognizer(self.model, SAMPLE_RATE, json.dumps(words))
+        self.presets_version = version
+
+        self.log(f"VOICE: Vocabulary updated ({len(words) - 1} words)")
+
     def start_audio(self):
         """
         Starts microphone capture only when Sprout is in PLAYING
@@ -317,18 +352,9 @@ class SproutController:
         if self.audio_stream is not None: # Prevents opening multiple microphone streams simultaneously.
             return
 
-        # Load the speech recognition model the first time Playing is used.
-        # This avoids loading the model during startup when it may not be needed.
-        if self.rec is None:
-            if not MODEL_PATH.is_dir():
-                raise RuntimeError(f"Vosk model not found: {MODEL_PATH}")
-
-            model = Model(str(MODEL_PATH)) # Loads Vosk model
-
-            # Sprout's vocabulary
-            # [unk] indicates unknown words
-            grammar = '["sprout", "stretch", "expand", "stop", "puff", "hello", "[unk]"]'
-            self.rec = KaldiRecognizer(model, SAMPLE_RATE, grammar)
+        # Builds the recognizer, loading the speech model the first time Playing is used.
+        # Rebuilt every time listening starts so newly saved words are included.
+        self.build_recognizer()
 
         self.clear_audio_queue()
 
@@ -383,6 +409,7 @@ class SproutController:
 
         This uses the same exhale delay as the original script.
         """
+        self.scheduled = [] # A sequence waiting to finish (e.g. a greeting) is cancelled.
         self.send(b"EXHALE\n", force=True)
         time.sleep(1.6) # Gives Arduino time to perform the exhale
         self.send(b"STOP\n", force=True)
@@ -395,9 +422,7 @@ class SproutController:
 
         Only GUI button requests change the selected mode.
 
-        PARAMETERS :
-        new_state : str
-            The new state to enter.
+        Parameters: new_state (str) -- The new state to enter.
         """
         if self.state == new_state: # If already in requested state, do nothing
             return
@@ -450,44 +475,35 @@ class SproutController:
     # Respond to recognized speech commands
     def process_voice_text(self, text):
         """
-        Processes recognized speech commands and triggers corresponding actions in Sprout.
+        Processes recognized speech. Speech never changes the mode.
 
-        Speech does not change modes. Only the GUI buttons select modes.
-        Commands are processed only when someone is present in PLAYING mode.
-
-        PARAMETERS :
-        text : str
-            The recognized speech text to process.
+        "stop" is a built-in command. Any other word runs the saved preset that uses it.
+        This method is only called in PLAYING mode with someone present.
+        
+        Parameters: text (str) -- The recognized speech text to process.
         """
-        text = text.lower().strip()
-        if not text:
-            return
+        # Lowercase and drop [unk], which Vosk reports for sounds it does not know.
+        text = " ".join(word for word in text.lower().split() if word != "[unk]")
 
-        if self.state != STATE_PLAYING or not self.person_present:
+        if not text:
             return
 
         # Records the last heard text
         self.last_heard_text = text
         self.log("HEARD: " + text)
 
-        # Stop command has priority over other commands
-        if "stop" in text:
-            self.stop_motion()
+        # Whole words, so "stop" is not matched inside another word.
+        heard_words = text.split()
+
+        # "stop" is checked first, so it always has priority.
+        if "stop" in heard_words:
+            self.run_stop()
             return
 
-        # Greeting keywords no longer trigger a mode change.
-        if "hello" in text or "sprout" in text:
-            return
+        preset = presets.find_by_text(text)
 
-        # Expansion keywords - triggers long sequence
-        if "stretch" in text or "expand" in text:
-            self.send(b"PLAY_LEFT\n")
-            return
-
-        # Short inflation keyword - triggers short sequence
-        if "puff" in text:
-            self.send(b"PLAY_RIGHT\n")
-            return
+        if preset is not None:
+            self.run_preset(preset)
 
     # Process microphone audio
     # Separate capturing audio (callback) from interpreting it (this update function) -
@@ -499,6 +515,10 @@ class SproutController:
         """
         if self.state != STATE_PLAYING or not self.person_present:
             return
+
+        # Presets were saved or deleted in the web interface: rebuild the vocabulary.
+        if self.rec is None or presets.get_version() != self.presets_version:
+            self.build_recognizer()
 
         # Limit work per camera frame so audio processing does not starve the camera loop.
         for _ in range(4): # range(4) allows at most four audio blocks to be processed per iteration.
@@ -568,14 +588,96 @@ class SproutController:
 
         # Idle and Breathing do not change behavior based on person detection.
 
+    def schedule(self, delay_s, action):
+        """
+        Runs a function after a delay, without pausing the camera loop.
+        process_scheduled() checks for due actions on every pass of the main loop.
+        """
+        self.scheduled.append((time.time() + delay_s, action))
+
+    def process_scheduled(self):
+        """
+        Runs any scheduled actions whose time has come.
+        """
+        if not self.scheduled:
+            return
+
+        now = time.time()
+        due = [item for item in self.scheduled if item[0] <= now]
+
+        if not due:
+            return
+
+        # Keep only the actions that are not due yet, then run the due ones in order.
+        self.scheduled = [item for item in self.scheduled if item[0] > now]
+
+        for _, action in sorted(due, key=lambda item: item[0]):
+            action()
+
+    def begin_deflate(self):
+        """
+        Deflates Sprout and then stops, without pausing the camera loop.
+        Send EXHALE now and STOP once the exhale has finished.
+        """
+        self.send(b"EXHALE\n", force=True)
+        self.schedule(EXHALE_S + 0.1, lambda: self.send(b"STOP\n", force=True))
+
+    def run_stop(self):
+        """
+        "stop": deflate and do nothing. Works at any time, ignoring the cooldown.
+        """
+        self.scheduled = [] # Cancel any sequence that was waiting to finish
+        self.begin_deflate()
+        self.log("VOICE: stop")
+
+    def run_preset(self, preset):
+        """
+        Runs a preset: the greet motion with the preset's speed and duration.
+
+        speed: how fast Sprout reaches full inflation (used once ACT_SUPPORTED is True)
+        duration: how long Sprout holds the inflated position, then it deflates
+
+        Parameters: preset (dict) -- The preset (name, words, gestures, speed, duration).
+
+        Returns: bool -- True if the preset ran, False if it was skipped (cooldown)
+        """
+        # Ignore new triggers while a motion is still running, so Sprout is never inflated twice in a row.
+        # "stop" is not affected: it clears the schedule.
+        if self.scheduled:
+            return False
+        
+        speed = preset["speed"]
+        duration = preset["duration"]
+
+        if ACT_SUPPORTED:
+            command = f"ACT {speed} {duration}\n".encode()
+        else:
+            command = b"GREET\n"
+
+        # allow_repeat lets the same preset trigger again once the cooldown has passed.
+        if not self.send(command, allow_repeat=True):
+            return False
+
+        self.scheduled = [] # The new motion replaces any sequence still waiting
+
+        if ACT_SUPPORTED:
+            note = "" # The Arduino runs the whole motion itself
+        else:
+            # GREET inflates, then Sprout holds. Python ends the hold after the preset's duration.
+            hold_s = duration * HOLD_PER_UNIT_S
+            self.schedule(GREET_S + hold_s, self.begin_deflate)
+            note = " (ACT not enabled yet: speed is ignored, hold is timed here)"
+
+        self.log(f'PRESET: "{preset["name"]}" speed={speed} duration={duration}{note}')
+        return True
+
+
     # map stable hand gestures to Arduino commands if Sprout is in playing mode
     def handle_play_pose(self, pose_label):
         """
         Maps stable hand gestures to Arduino commands if Sprout is in playing mode.
 
-        PARAMETERS :
-        pose_label : str
-            The label of the detected pose. Must be one of "hands_down", "left_hand_up", or "right_hand_up".
+        Parameters: pose_label (str) -- The label of the detected pose. Must be one of "hands_down", "left_hand_up", or "right_hand_up".
         """
         if self.state != STATE_PLAYING or not self.person_present: # Checks if Sprout is playing and someone is present
             return
@@ -589,14 +691,14 @@ class SproutController:
         if pose_label == self.last_play_pose_sent: # Ignore same gesture if it was just sent
             return
 
-        # Maps hand gestures to Arduino commands and updates the last sent gesture.
-        if pose_label == "right_hand_up":
-            if self.send(b"PLAY_RIGHT\n"):
-                self.last_play_pose_sent = pose_label
+        # A gesture only does something if a saved preset used it.
+        preset = presets.find_by_gesture(pose_label)
 
-        elif pose_label == "left_hand_up":
-            if self.send(b"PLAY_LEFT\n"):
-                self.last_play_pose_sent = pose_label
+        if preset is None:
+            return
+
+        if self.run_preset(preset):
+            self.last_play_pose_sent = pose_label
 
     def update_gestures(self, pose_label):
         """
@@ -691,6 +793,9 @@ class SproutController:
             while not self.stop_event.is_set():
                 # Process GUI requests before the next camera frame.
                 self.process_mode_requests()
+
+                # Run any sequence step that is due (e.g. the deflate after a greeting).
+                self.process_scheduled()
 
                 # ok: True if capture succeeded.
                 # frame: image represented as a NumPy array.

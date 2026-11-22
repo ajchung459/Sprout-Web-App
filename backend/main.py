@@ -19,6 +19,7 @@ async def lifespan(app: FastAPI):
     FastAPI's lifespan function manages resources that should 
     remain available for the entire time the server is running.
     """
+    presets.seed_defaults() # Creates the starter preset (greet) the first time only
     controller.start() # Starts the camera/microphone/Arduino worker thread
 
     try:
@@ -149,6 +150,10 @@ def save_preset(preset: PresetIn):
     if len(words) > 20:
         raise HTTPException(status_code=400, detail="A preset can have at most 20 words")
 
+    # "stop" must always stop Sprout, so no preset word may contain it.
+    if any("stop" in word.split() for word in words):
+        raise HTTPException(status_code=400, detail='Words containing "stop" are reserved, because saying "stop" always stops Sprout.')
+
     # Reject words the speech recognizer does not know.
     # If the model could not be used, this returns None and the check is skipped.
     unknown = vocabulary.find_unknown_words(words, MODEL_PATH)
@@ -178,7 +183,7 @@ def delete_preset(name: str):
     Deletes a preset by name.
     """
     if not presets.delete_preset(name):
-        raise HTTPException(status_code=404, detail="Present not found")
+        raise HTTPException(status_code=404, detail="Preset not found")
 
     return {"deleted": name}
 
