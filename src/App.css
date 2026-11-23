@@ -373,8 +373,18 @@
   margin: 0;
 }
 
-/* Greyed out buttons (Preview in modes where it is not allowed). */
-.settings button:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
+/* Outside Testing and Playing mode, the whole section is greyed out and can't be clicked. */
+.settings.locked .settingsFields {
+  opacity: 0.6;
+  pointer-events: none;
+}
+
+/* The section is already faded, so don't fade disabled buttons a second time. */
+.settings.locked button:disabled {
+  opacity: 1;
+}
+
+/* In Playing mode, the fields are read-only, so keep their text easy to read. */
+.settings input[type="text"]:disabled {
+  color: #222;
 }

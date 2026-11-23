@@ -385,8 +385,12 @@ function App() {
   // Used to highlight the corresponding mode button.
   const selectedMode = sproutStatus.mode;
 
-  // Preview is only possible in Playing, and only while the controller and Arduino are running.
-  const canPreview = sproutStatus.running && sproutStatus.connected && selectedMode === "PLAYING";
+  const testingMode = selectedMode === "TESTING"; // Presets and parameters works
+  const playingMode = selectedMode === "PLAYING"; // Read-only view of the saved presets
+  const locked = !testingMode && !playingMode; // Every other mode = grayed out
+
+  // Preview also needs the controller and Arduino to be running.
+  const canPreview = sproutStatus.running && sproutStatus.connected && testingMode;
 
   // Reverses the log order so the oldest entries appear first and the newest entries appear at the bottom.
   // slice() creates a copy so the original React state is not modified.
@@ -477,6 +481,13 @@ function App() {
           >
             Playing
           </button>
+
+          <button
+            className={selectedMode === "TESTING" ? "activeMode" : ""}
+            onClick={() => changeMode("Testing")}
+          >
+            Testing
+          </button>
         </div>
       </div>
 
@@ -514,52 +525,63 @@ function App() {
         </div>
 
         {/* Presets and parameters */}
-        <div className="settings">
+        {/* Testing: editable. Playing: read-only view. Other modes: greyed out. */}
+        <div className={`settings ${locked ? "locked" : ""}`}>
           <div className="parameters">
             <h3>Parameters</h3>
 
             <div className="slider">
               <label>Speed</label>
-              <input type="range" min="1" max="10" value={speed} onChange={event => setSpeed(Number(event.target.value))} />
+              <input type="range" min="1" max="10" value={speed} disabled={!testingMode} onChange={event => setSpeed(Number(event.target.value))} />
               <span className="sliderValue">{speed}</span>
             </div>
 
             <div className="slider">
               <label>Duration</label>
-              <input type="range" min="1" max="10" value={duration} onChange={event => setDuration(Number(event.target.value))} />
+              <input type="range" min="1" max="10" value={duration} disabled={!testingMode} onChange={event => setDuration(Number(event.target.value))} />
               <span className="sliderValue">{duration}</span>
             </div>
           </div>
-          <div className="buttons">
-            <button
-              onClick={previewPreset}
-              disabled={!canPreview}
-              title={canPreview ? "" : "Switch to Playing mode to preview"}
-            >
-              Preview
-            </button>
-            <button>Stop</button>
-          </div>
 
-          {/* Success or error message from the last Save. */}
-          {formMessage && (
+          {/* Buttons are hidden in Playing mode. */}
+          {!playingMode && (
+            <div className="buttons">
+              <button
+                onClick={previewPreset}
+                disabled={!canPreview}
+                title={canPreview ? "" : "Switch to Testing mode to preview"}
+              >
+                Preview
+              </button>
+              <button disabled={!testingMode}>Stop</button>
+            </div>
+          )}
+
+          {/* Success or error message from the last Preview or Save. */}
+          {!playingMode && formMessage && (
             <p className={`formMessage ${formMessage.kind}`}>
               {formMessage.text}
             </p>
           )}
 
+          {/* The name field is only needed when saving, so it is hidden in Playing mode. */}
           {/* value + onChange connect the box to the presetName variable */}
-          <input
-            type="text"
-            placeholder="Preset name"
-            maxLength={40}
-            value={presetName}
-            onChange={event => setPresetName(event.target.value)}
-          />
+          {!playingMode && (
+            <input
+              type="text"
+              placeholder="Preset name"
+              maxLength={40}
+              value={presetName}
+              disabled={!testingMode}
+              onChange={event => setPresetName(event.target.value)}
+            />
+          )}
 
           {/* Choosing the first option ("") clears the form for a new preset. */}
+          {/* Usable in Testing and Playing, so saved presets can be viewed in both. */}
           <select 
             value={selectedPresetName}
+            disabled={locked}
             onChange={event => selectPreset(event.target.value)}
           >
             <option value="">Saved presets</option>
@@ -575,6 +597,7 @@ function App() {
               type="text"
               placeholder={'Vocabulary: "hello", "hi"'}
               value={vocabularyText}
+              disabled={!testingMode}
               onChange={event => setVocabularyText(event.target.value)}
             />
 
@@ -597,6 +620,7 @@ function App() {
                     <input
                       type="checkbox"
                       checked={selectedGestures.includes(gesture.id)}
+                      disabled={!testingMode}
                       onChange={() => toggleGesture(gesture.id)}
                     />
                     {gesture.label}
@@ -605,10 +629,13 @@ function App() {
               </div>
             </details>
           </div>
-          <div className="buttons">
-            <button onClick={savePreset}>Save</button>
-            <button>Delete</button>
-          </div>
+
+          {!playingMode && (
+            <div className="buttons">
+              <button onClick={savePreset} disabled={!testingMode}>Save</button>
+              <button disabled={!testingMode}>Delete</button>
+            </div>
+          )}
         </div>
 
       </div>

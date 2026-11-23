@@ -32,6 +32,7 @@ STATE_IDLE = "IDLE"
 STATE_BREATHING = "BREATHING"
 STATE_GREETING = "GREETING"
 STATE_PLAYING = "PLAYING"
+STATE_TESTING = "TESTING"
 
 # Set to True once the Arduino sketch understands "ACT <speed> <duration>"
 # While False, a preset sends the existing GREET command, and Python times the hold itself.
@@ -194,7 +195,8 @@ class SproutController:
             STATE_IDLE,
             STATE_BREATHING,
             STATE_GREETING,
-            STATE_PLAYING
+            STATE_PLAYING,
+            STATE_TESTING
         ):
             raise ValueError("Invalid mode")
 
@@ -210,7 +212,7 @@ class SproutController:
     def preview(self, speed, duration):
         """
         Queues a preview: the greet motion with this speed and duration, without saving anything.
-        Only allowed in PLAYING mode
+        Only allowed in TESTING mode
 
         Parameters:
         speed (int) -- Preview speed (1-10).
@@ -224,8 +226,8 @@ class SproutController:
         if not status["running"] or not status["connected"]:
             raise RuntimeError("Sprout controller is not running")
 
-        if status["mode"] not in STATE_PLAYING:
-            raise ValueError("Switch to Playing mode to preview.")
+        if status["mode"] not in STATE_TESTING:
+            raise ValueError("Switch to Testing mode to preview.")
 
         if self.scheduled:
             raise ValueError("Sprout is still moving. Try again in a moment.")
@@ -479,8 +481,9 @@ class SproutController:
         self.log("STATE: " + self.state)
 
         # Sends command to Arduino based on the selected mode.
-        if self.state == STATE_IDLE:
-            # Idle does not run any active behavior.
+        if self.state == (STATE_IDLE, STATE_TESTING):
+            # Idle and Testing do not run any behavior on their own.
+            # In Testing, Sprout only moves when Preview is pressed.
             self.send(b"STOP\n", force=True)
 
         elif self.state == STATE_BREATHING:
@@ -786,7 +789,7 @@ class SproutController:
                 break
 
             # The mode may have changed since the request was queued.
-            if self.state not in (STATE_PLAYING):
+            if self.state != STATE_TESTING:
                 self.log("PREVIEW: skipped (the mode changed)")
                 continue
 

@@ -66,7 +66,8 @@ def change_mode(mode: str):
         "Idle": "IDLE",
         "Breathing": "BREATHING",
         "Greeting": "GREETING",
-        "Playing": "PLAYING"
+        "Playing": "PLAYING",
+        "Testing": "TESTING"
     }
 
     if mode not in commands:
