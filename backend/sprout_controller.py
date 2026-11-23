@@ -14,7 +14,7 @@ from vosk import Model, KaldiRecognizer # Vosk : performs speech recognition on 
 import presets # Saved presets: which words and gestures trigger which speed and duration
 
 
-PORT = "/dev/cu.usbmodem1101" # Must match the port of the Arduino (check Arduino IDE -> Tools -> Port)
+PORT = "/dev/cu.usbmodem101" # Must match the port of the Arduino (check Arduino IDE -> Tools -> Port)
 BAUD = 9600 # Serial communication speed measured in bits per second (Must match Arduino's baud rate)
 
 CAM_INDEX = 0 # Default camera
@@ -72,6 +72,7 @@ class SproutController:
         self.mp_drawing = mp.solutions.drawing_utils # Draws the pose landmarks on the webcam image for visualization
 
         self.mode_q = queue.Queue() # Stores mode requests from the GUI
+        self.preview_q = queue.Queue() # Stores Preview requests from the GUI, as (speed, duration)
         self.audio_q = queue.Queue() # Stores microphone audio blocks
 
         # FastAPI and the controller's worker thread may access the same variables.
@@ -205,6 +206,32 @@ class SproutController:
         # The worker will process it during its next loop iteration.
         # This avoids having FastAPI and the worker send Arduino commands independently.
         self.mode_q.put(new_state)
+
+    def preview(self, speed, duration):
+        """
+        Queues a preview: the greet motion with this speed and duration, without saving anything.
+        Only allowed in PLAYING mode
+
+        Parameters:
+        speed (int) -- Preview speed (1-10).
+        duration (int) -- Preview hold time (1-10).
+
+        Raises RuntimeError if the controller or Arduino is not ready, 
+        and ValueError is Preview is not possible right now.
+        """
+        status = self.get_status()
+
+        if not status["running"] or not status["connected"]:
+            raise RuntimeError("Sprout controller is not running")
+
+        if status["mode"] not in STATE_PLAYING:
+            raise ValueError("Switch to Playing mode to preview.")
+
+        if self.scheduled:
+            raise ValueError("Sprout is still moving. Try again in a moment.")
+
+        # The worker runs it during its next loop iteration.
+        self.preview_q.put((speed, duration))
 
     # Sends a command to the arduino
     # This prevents different parts of the program from accidentally implementing different sending behavior.
@@ -746,6 +773,28 @@ class SproutController:
 
             self.enter_state(requested_mode)
 
+    def process_preview_requests(self):
+        """
+        Runs Preview requests made from the web interface.
+        Like mode changes, previews are handled by the worker so that only
+        one thread ever sends commands to the Arduino.
+        """
+        while True:
+            try:
+                speed, duration = self.preview_q.get_nowait()
+            except queue.Empty:
+                break
+
+            # The mode may have changed since the request was queued.
+            if self.state not in (STATE_PLAYING):
+                self.log("PREVIEW: skipped (the mode changed)")
+                continue
+
+            ran = self.run_preset({"name": "preview", "speed": speed, "duration": duration})
+
+            if not ran:
+                self.log("PREVIEW: skipped (Sprout is busy)")
+
     def run(self):
         """
         Main loop - processes camera frames and person detection continuously.
@@ -793,6 +842,7 @@ class SproutController:
             while not self.stop_event.is_set():
                 # Process GUI requests before the next camera frame.
                 self.process_mode_requests()
+                self.process_preview_requests()
 
                 # Run any sequence step that is due (e.g. the deflate after a greeting).
                 self.process_scheduled()

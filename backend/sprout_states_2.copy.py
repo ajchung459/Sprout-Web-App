@@ -9,7 +9,7 @@ from vosk import Model, KaldiRecognizer # Vosk : performs speech recognition on 
 # Model loads the speech recognition model.
 # KaldiRecognizer processes audio using that model.
 
-PORT = "/dev/cu.usbmodem1101" # Must match the port of the Arduino (check Arduino IDE -> Tools -> Port)
+PORT = "/dev/cu.usbmodem101" # Must match the port of the Arduino (check Arduino IDE -> Tools -> Port)
 BAUD = 9600 # Serial communication speed measured in bits per second (Must match Arduino's baud rate)
 
 CAM_INDEX = 0 # Default camera

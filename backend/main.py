@@ -194,6 +194,27 @@ def get_gestures():
     """
     return {"gestures": presets.GESTURES}
 
+class PreviewIn(BaseModel):
+    """
+    The shape of a preview request sent by React: just the two slider values.
+    """
+    speed: int = Field(ge=1, le=10)
+    duration: int = Field(ge=1, le=10)
+
+@app.post("/preview")
+def preview(request: PreviewIn):
+    """
+    Runs the greet motion once with the given speed and duration, without saving anything.
+    """
+    try:
+        controller.preview(request.speed, request.duration)
+    except RuntimeError as error:
+        raise HTTPException(status_code=503, detail=str(error)) # 503 = not available
+    except ValueError as error:
+        raise HTTPException(status_code=409, detail=str(error)) # 409 = not possible right now
+
+    return {"status": "queued"}
+
 async def camera_frames():
     """
     Continuously sends the latest processed camera frame.

@@ -372,3 +372,9 @@
   padding: 0;
   margin: 0;
 }
+
+/* Greyed out buttons (Preview in modes where it is not allowed). */
+.settings button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}

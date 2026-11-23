@@ -294,7 +294,7 @@ function App() {
       return "Some of the values are not valid."; // Automatic FastAPI validation errors (422)
     }
 
-    return `Could not save the preset (error ${status}).`;
+    return `Request failed (error ${status}).`;
   }
 
   // Called when the save button is clicked: sends the form to Python.
@@ -349,9 +349,44 @@ function App() {
       });
   }
 
+  // Called when Preview is clicked: runs the motion with the current slider values.
+  // Nothing is saved.
+  function previewPreset() {
+    setFormMessage(null);
+    
+    fetch("/preview", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({speed, duration})
+    })
+      .then(async response => {
+        // The reply is JSON whether it worked or not.
+        const data = await response.json().catch(() =>({}));
+
+        if (!response.ok) {
+          throw new Error(describeError(data, response.status));
+        }
+
+        return data;
+      })
+      .then(() => {
+        setFormMessage({
+          text: `Previewing with speed ${speed} and duration ${duration}.`,
+          kind: "success"
+        });
+      })
+      .catch(error => {
+        console.error(error);
+        setFormMessage({text: error.message, kind: "error"});
+      });
+  }
+
   // Stores the current mode reported by the Python backend.
   // Used to highlight the corresponding mode button.
   const selectedMode = sproutStatus.mode;
+
+  // Preview is only possible in Playing, and only while the controller and Arduino are running.
+  const canPreview = sproutStatus.running && sproutStatus.connected && selectedMode === "PLAYING";
 
   // Reverses the log order so the oldest entries appear first and the newest entries appear at the bottom.
   // slice() creates a copy so the original React state is not modified.
@@ -480,9 +515,30 @@ function App() {
 
         {/* Presets and parameters */}
         <div className="settings">
+          <div className="parameters">
+            <h3>Parameters</h3>
+
+            <div className="slider">
+              <label>Speed</label>
+              <input type="range" min="1" max="10" value={speed} onChange={event => setSpeed(Number(event.target.value))} />
+              <span className="sliderValue">{speed}</span>
+            </div>
+
+            <div className="slider">
+              <label>Duration</label>
+              <input type="range" min="1" max="10" value={duration} onChange={event => setDuration(Number(event.target.value))} />
+              <span className="sliderValue">{duration}</span>
+            </div>
+          </div>
           <div className="buttons">
-            <button disabled>Preview</button>
-            <button onClick={savePreset}>Save</button>
+            <button
+              onClick={previewPreset}
+              disabled={!canPreview}
+              title={canPreview ? "" : "Switch to Playing mode to preview"}
+            >
+              Preview
+            </button>
+            <button>Stop</button>
           </div>
 
           {/* Success or error message from the last Save. */}
@@ -549,21 +605,9 @@ function App() {
               </div>
             </details>
           </div>
-
-          <div className="parameters">
-            <h3>Parameters</h3>
-
-            <div className="slider">
-              <label>Speed</label>
-              <input type="range" min="1" max="10" value={speed} onChange={event => setSpeed(Number(event.target.value))} />
-              <span className="sliderValue">{speed}</span>
-            </div>
-
-            <div className="slider">
-              <label>Duration</label>
-              <input type="range" min="1" max="10" value={duration} onChange={event => setDuration(Number(event.target.value))} />
-              <span className="sliderValue">{duration}</span>
-            </div>
+          <div className="buttons">
+            <button onClick={savePreset}>Save</button>
+            <button>Delete</button>
           </div>
         </div>
 
