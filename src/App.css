@@ -1,4 +1,3 @@
-
 /* Main application layout. */
 .app {
   width: min(1400px, 95%); /* Uses 95% of the available width, but never exceeds 1400 pixels. */
@@ -196,7 +195,7 @@
 
 /* Settings and presets section. */
 .settings {
-  background-color: #dedede;
+  background-color: #f4f4f4;
   padding: 20px;
   min-width: 0;
   display: flex;
@@ -243,11 +242,6 @@
 .triggers select {
   flex: 1;
   min-width: 0;
-}
-
-.parameters {
-  background-color: #d5d5d5;
-  padding: 14px;
 }
 
 .parameters h3 {
@@ -373,18 +367,14 @@
   margin: 0;
 }
 
-/* Outside Testing and Playing mode, the whole section is greyed out and can't be clicked. */
-.settings.locked .settingsFields {
-  opacity: 0.6;
-  pointer-events: none;
+/* Greyed out buttons (Preview and Stop when they can't be used). */
+.settings button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
-/* The section is already faded, so don't fade disabled buttons a second time. */
-.settings.locked button:disabled {
-  opacity: 1;
-}
-
-/* In Playing mode, the fields are read-only, so keep their text easy to read. */
-.settings input[type="text"]:disabled {
-  color: #222;
+/* In Playing mode, the parameters move below the vocabulary and gestures fields. */
+/* Flex items default to order 0, so order 1 places this one last. */
+.settings.playing .parameters {
+  order: 1;
 }

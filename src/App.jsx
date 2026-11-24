@@ -381,6 +381,67 @@ function App() {
       });
   }
 
+  // Called when Stop is clicked: Sprout deflates and any motion in progress is cancelled.
+  function stopSprout() {
+    setFormMessage(null);
+
+    fetch("/stop", {method: "POST"})
+      .then(async response => {
+        const data = await response.json().catch(() => ({}));
+
+        if(!response.ok) {
+          throw new Error(describeError(data, response.status));
+        }
+
+        return data;
+      })
+      .then(() => {
+        setFormMessage({text: "Stopping Sprout.", kind: "success"});
+      })
+      .catch(error => {
+        console.error(error);
+        setFormMessage({text: error.message, kind: "error"});
+      });
+  }
+
+  // Called when Delete is clicked: deletes the preset chosen in the Saved presets dropdown.
+  function deletePreset() {
+    if(!selectedPresetName) {
+      return; // Nothing is selected. The button is disabled, but check anyway.
+    }
+
+    // Deleting can't be undone, so ask first.
+    if (!window.confirm(`Delete the preset "${selectedPresetName}"?`)) {
+      return;
+    }
+
+    const name = selectedPresetName;
+    setFormMessage(null);
+
+    // encodeURIComponent makes names with spaces or symbols safe to put in the URL.
+    fetch(`/presets/${encodeURIComponent(name)}`, {method: "DELETE"})
+      .then(async response => {
+        const data = await response.json().catch(() => ({}));
+
+        if (!response.ok) {
+          throw new Error(describeError(data, response.status));
+        }
+
+        return data;
+      })
+      .then(() => {
+        clearForm();
+        setFormMessage({text: `Deleted "${name}".`, kind: "success"});
+
+        return loadPresets(); // Refresh the dropdown
+      })
+      .catch(error => {
+        console.error(error);
+        setFormMessage({text: error.message, kind: "error"});
+        loadPresets(); // The preset may already be gone, so refresh the list either way
+      });
+  } 
+
   // Stores the current mode reported by the Python backend.
   // Used to highlight the corresponding mode button.
   const selectedMode = sproutStatus.mode;
@@ -388,6 +449,12 @@ function App() {
   const testingMode = selectedMode === "TESTING"; // Presets and parameters works
   const playingMode = selectedMode === "PLAYING"; // Read-only view of the saved presets
   const locked = !testingMode && !playingMode; // Every other mode = grayed out
+
+  // The selected gestures by name, e.g. "Left hand up, Right hand up". Shown as text in Playing mode.
+  const selectedGestureNames = gestureOptions
+    .filter(gesture => selectedGestures.includes(gesture.id))
+    .map(gesture => gesture.label)
+    .join(", ");
 
   // Preview also needs the controller and Arduino to be running.
   const canPreview = sproutStatus.running && sproutStatus.connected && testingMode;
@@ -526,10 +593,8 @@ function App() {
 
         {/* Presets and parameters */}
         {/* Testing: editable. Playing: read-only view. Other modes: greyed out. */}
-        <div className={`settings ${locked ? "locked" : ""}`}>
+        <div className={`settings ${locked ? "locked" : ""} ${playingMode ? "playing" : ""}`}>
           <div className="parameters">
-            <h3>Parameters</h3>
-
             <div className="slider">
               <label>Speed</label>
               <input type="range" min="1" max="10" value={speed} disabled={!testingMode} onChange={event => setSpeed(Number(event.target.value))} />
@@ -553,7 +618,18 @@ function App() {
               >
                 Preview
               </button>
-              <button disabled={!testingMode}>Stop</button>
+              <button 
+                onClick={stopSprout}
+                disabled={!canPreview}
+                title={canPreview ? "" : "Switch to Testing mode to stop"}>
+                  Stop
+                </button>
+            </div>
+          )}
+
+          {!playingMode && (
+            <div>
+              <hr style={{ border: 'none', borderTop: '1px solid #ccc', margin: '5px 0' }} />
             </div>
           )}
 
@@ -584,7 +660,7 @@ function App() {
             disabled={locked}
             onChange={event => selectPreset(event.target.value)}
           >
-            <option value="">Saved presets</option>
+            <option value="">Select from saved presets</option>
             {presets.map(preset => (
               <option key={preset.name} value={preset.name}>
                 {preset.name}
@@ -595,7 +671,7 @@ function App() {
           <div className="triggers">
             <input
               type="text"
-              placeholder={'Vocabulary: "hello", "hi"'}
+              placeholder={playingMode ? "No vocabulary" : 'Vocabulary: "hello", "hi"'}
               value={vocabularyText}
               disabled={!testingMode}
               onChange={event => setVocabularyText(event.target.value)}
@@ -604,36 +680,51 @@ function App() {
             <span>OR</span>
 
             {/* A dropdown made from <details>, with a checkbox for each gesture. */}
-            <details className="multiSelect">
-              <summary>
-                {selectedGestures.length === 0
-                  ? "Recognized gestures"
-                  : gestureOptions
-                    .filter(gesture => selectedGestures.includes(gesture.id))
-                    .map(gesture => gesture.label)
-                    .join(", ")}
-              </summary>
+            {playingMode ? (
+              <input 
+                type="text"
+                placeholder="No recognized gestures"
+                value={selectedGestureNames}
+                disabled
+              />
+            ) : (
+              <details className="multiSelect">
+                <summary>
+                  {selectedGestures.length === 0
+                    ? "Recognized gestures"
+                    : gestureOptions
+                      .filter(gesture => selectedGestures.includes(gesture.id))
+                      .map(gesture => gesture.label)
+                      .join(", ")}
+                </summary>
 
-              <div className="multiSelectOptions">
-                {gestureOptions.map(gesture => (
-                  <label key={gesture.id}>
-                    <input
-                      type="checkbox"
-                      checked={selectedGestures.includes(gesture.id)}
-                      disabled={!testingMode}
-                      onChange={() => toggleGesture(gesture.id)}
-                    />
-                    {gesture.label}
-                  </label>
-                ))}
-              </div>
-            </details>
+                <div className="multiSelectOptions">
+                  {gestureOptions.map(gesture => (
+                    <label key={gesture.id}>
+                      <input
+                        type="checkbox"
+                        checked={selectedGestures.includes(gesture.id)}
+                        disabled={!testingMode}
+                        onChange={() => toggleGesture(gesture.id)}
+                      />
+                      {gesture.label}
+                    </label>
+                  ))}
+                </div>
+              </details>
+            )}
           </div>
 
           {!playingMode && (
             <div className="buttons">
               <button onClick={savePreset} disabled={!testingMode}>Save</button>
-              <button disabled={!testingMode}>Delete</button>
+              <button 
+                onClick={deletePreset}
+                disabled={!testingMode || !selectedPresetName}
+                title={selectedPresetName ? "" : "Choose a saved preset to delete"}
+              >
+                Delete
+              </button>
             </div>
           )}
         </div>

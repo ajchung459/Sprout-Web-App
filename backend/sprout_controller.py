@@ -74,6 +74,7 @@ class SproutController:
 
         self.mode_q = queue.Queue() # Stores mode requests from the GUI
         self.preview_q = queue.Queue() # Stores Preview requests from the GUI, as (speed, duration)
+        self.stop_requested = threading.Event() # Set when the GUI's stop button is pressed
         self.audio_q = queue.Queue() # Stores microphone audio blocks
 
         # FastAPI and the controller's worker thread may access the same variables.
@@ -234,6 +235,21 @@ class SproutController:
 
         # The worker runs it during its next loop iteration.
         self.preview_q.put((speed, duration))
+
+    def request_stop(self):
+        """
+        Requests that Sprout deflate and stop, as if "stop" had been spoken.
+        Like previews, the request is handled by the worker thread so that 
+        only one thread ever sends commands to the Arduino.
+
+        Raises RuntimeError if the controller or Arduino is not ready.
+        """
+        status = self.get_status()
+
+        if not status["running"] or not status["connected"]:
+            raise RuntimeError("Sprout controller not running")
+
+        self.stop_requested.set()
 
     # Sends a command to the arduino
     # This prevents different parts of the program from accidentally implementing different sending behavior.
@@ -652,13 +668,13 @@ class SproutController:
         self.send(b"EXHALE\n", force=True)
         self.schedule(EXHALE_S + 0.1, lambda: self.send(b"STOP\n", force=True))
 
-    def run_stop(self):
+    def run_stop(self, source="VOICE"):
         """
         "stop": deflate and do nothing. Works at any time, ignoring the cooldown.
         """
         self.scheduled = [] # Cancel any sequence that was waiting to finish
         self.begin_deflate()
-        self.log("VOICE: stop")
+        self.log(f"{source}: stop")
 
     def run_preset(self, preset):
         """
@@ -798,6 +814,14 @@ class SproutController:
             if not ran:
                 self.log("PREVIEW: skipped (Sprout is busy)")
 
+    def process_stop_requests(self):
+        """
+        Runs a Stop requested from the web interface.
+        """
+        if self.stop_requested.is_set():
+            self.stop_requested.clear()
+            self.run_stop("BUTTON")
+
     def run(self):
         """
         Main loop - processes camera frames and person detection continuously.
@@ -846,6 +870,7 @@ class SproutController:
                 # Process GUI requests before the next camera frame.
                 self.process_mode_requests()
                 self.process_preview_requests()
+                self.process_stop_requests() # After previews, so a Stop pressed right after a Preview still wins
 
                 # Run any sequence step that is due (e.g. the deflate after a greeting).
                 self.process_scheduled()

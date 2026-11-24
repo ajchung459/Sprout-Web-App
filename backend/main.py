@@ -216,6 +216,18 @@ def preview(request: PreviewIn):
 
     return {"status": "queued"}
 
+@app.post("/stop")
+def stop():
+    """
+    Deflates Sprout and cancels any motion in progress (the Stop button).
+    """
+    try:
+        controller.request_stop()
+    except RuntimeError as error:
+        raise HTTPException(status_code=503, detail=str(error)) # 503 = not available
+
+    return {"status": "queued"}
+
 async def camera_frames():
     """
     Continuously sends the latest processed camera frame.

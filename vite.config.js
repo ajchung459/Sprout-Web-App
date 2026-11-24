@@ -16,7 +16,8 @@ export default defineConfig({
       "/video": "http://127.0.0.1:8000",
       "/presets": "http://127.0.0.1:8000",
       "/gestures": "http://127.0.0.1:8000",
-      "/preview": "http://127.0.0.1:8000"
+      "/preview": "http://127.0.0.1:8000",
+      "/stop": "http://127.0.0.1:8000"
     }
   }
 });
