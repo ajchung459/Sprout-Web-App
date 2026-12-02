@@ -1,3 +1,4 @@
+
 import cv2 # OpenCV : captures camera frames, draws texts, displays video
 import json # JSON : parses Vosk speech recognition results - converts JSON strings from Vosk into Python dictionaries
 import queue # Thread-safe queue for microphone audio processing and mode requests
@@ -14,7 +15,7 @@ from vosk import Model, KaldiRecognizer # Vosk : performs speech recognition on 
 import presets # Saved presets: which words and gestures trigger which speed and duration
 
 
-PORT = "/dev/cu.usbmodem101" # Must match the port of the Arduino (check Arduino IDE -> Tools -> Port)
+PORT = "/dev/cu.usbmodem11301" # Must match the port of the Arduino (check Arduino IDE -> Tools -> Port)
 BAUD = 9600 # Serial communication speed measured in bits per second (Must match Arduino's baud rate)
 
 CAM_INDEX = 0 # Default camera
@@ -47,7 +48,7 @@ HOLD_PER_UNIT_S = 1.0 # Each unit of a preset's duration is this many seconds of
 BASE_WORDS = ["stop"]
 
 # SproutController groups Sprout's hardware resources, current state, and interaction logic into one object.
-# 
+#
 # self refers to the particular SproutController object being used.
 # Variables beginning with self. belong to that object and can be accessed by its other methods.
 class SproutController:
@@ -112,6 +113,13 @@ class SproutController:
         self.last_play_pose_sent = None
         self.greeted_person = False # Prevents repeated greetings for the same visitor
 
+        # Tracks whether Sprout is currently performing a preset action.
+        # This is separate from the behavioral mode because Sprout can be
+        # in Playing mode without actively responding to a gesture or voice command.
+        #
+        # React uses this value to determine when to display the extended sprite.
+        self.action_active = False
+
     def log(self, message):
         """
         Stores a timestamped message for the GUI and prints it for debugging.
@@ -124,7 +132,7 @@ class SproutController:
 
         # Automatically acquires the lock and releases it afterward - Prevents the GUI from reading the logs while a new entry is being added.
         with self.lock:
-            self.logs.append(entry) 
+            self.logs.append(entry)
 
         print(message) # Message printed in backend terminal
 
@@ -136,13 +144,48 @@ class SproutController:
             # Copy of log returned - reversed() changes the order so the newest message appears first.
             return list(reversed(self.logs))
 
+    def set_action_active(self, active):
+        """
+        Updates whether Sprout is currently performing a preset action.
+
+        Parameters:
+        active (bool) -- True when a preset action begins, False when it finishes.
+
+        The worker thread updates this value, while FastAPI reads it
+        through get_status() to determine which sprite React should display.
+        """
+        with self.lock:
+            self.action_active = active
+
     def get_status(self):
         """
         Returns the latest controller status for the React interface.
+
+        Also determines which sprite should be displayed based on
+        Sprout's current behavioral mode and whether a preset is active.
         """
         # FastAPI calls this function when React requests /status.
         # The lock prevents reading protected variables during an update.
         with self.lock:
+
+            # Sprout displays its idle sprite by default.
+            sprite = "idle"
+
+            # Only display other sprites when the controller and Arduino are available.
+            if self.running and self.connected:
+
+                # Greeting displays its own sprite whenever the mode is selected,
+                # regardless of whether a person has been detected.
+                if self.state == STATE_GREETING:
+                    sprite = "greeting"
+
+                # Playing displays the extended sprite only while Sprout
+                # is performing a gesture- or voice-triggered preset.
+                elif self.state == STATE_PLAYING and self.action_active:
+                    sprite = "extend"
+
+            # The sprite name is sent to React rather than the image itself.
+            # React uses the name to select the corresponding PNG file.
             return {
                 "mode": self.state,
                 "person_present": self.person_present,
@@ -151,7 +194,9 @@ class SproutController:
                 "running": self.running,
                 "error": self.error,
                 "pose": self.stable_pose_label,
-                "last_heard_text": self.last_heard_text
+                "last_heard_text": self.last_heard_text,
+                "action_active": self.action_active,
+                "sprite": sprite
             }
 
     def get_frame(self):
@@ -219,15 +264,15 @@ class SproutController:
         speed (int) -- Preview speed (1-10).
         duration (int) -- Preview hold time (1-10).
 
-        Raises RuntimeError if the controller or Arduino is not ready, 
-        and ValueError is Preview is not possible right now.
+        Raises RuntimeError if the controller or Arduino is not ready,
+        and ValueError if Preview is not possible right now.
         """
         status = self.get_status()
 
         if not status["running"] or not status["connected"]:
             raise RuntimeError("Sprout controller is not running")
 
-        if status["mode"] not in STATE_TESTING:
+        if status["mode"] != STATE_TESTING:
             raise ValueError("Switch to Testing mode to preview.")
 
         if self.scheduled:
@@ -239,7 +284,7 @@ class SproutController:
     def request_stop(self):
         """
         Requests that Sprout deflate and stop, as if "stop" had been spoken.
-        Like previews, the request is handled by the worker thread so that 
+        Like previews, the request is handled by the worker thread so that
         only one thread ever sends commands to the Arduino.
 
         Raises RuntimeError if the controller or Arduino is not ready.
@@ -278,7 +323,6 @@ class SproutController:
 
         self.ser.write(cmd) # Sends the command (in original bytes) to the Arduino over serial
         self.log("SEND: " + text) # Prints for debugging and records the command in the GUI log
-        
 
         self.last_command_time = now
         self.last_command = text
@@ -459,6 +503,10 @@ class SproutController:
         time.sleep(1.6) # Gives Arduino time to perform the exhale
         self.send(b"STOP\n", force=True)
 
+        # The previous action has ended, so the extended sprite
+        # should no longer be displayed.
+        self.set_action_active(False)
+
     # Changes Sprout's behavioral state
     def enter_state(self, new_state):
         """
@@ -479,7 +527,6 @@ class SproutController:
         # Stop the previous mode's motion before starting a different one.
         self.stop_motion()
 
-        self.state = new_state
         self.state_start = time.time()
         self.last_command = None
         self.greeted_person = False
@@ -497,7 +544,7 @@ class SproutController:
         self.log("STATE: " + self.state)
 
         # Sends command to Arduino based on the selected mode.
-        if self.state == (STATE_IDLE, STATE_TESTING):
+        if self.state in (STATE_IDLE, STATE_TESTING):
             # Idle and Testing do not run any behavior on their own.
             # In Testing, Sprout only moves when Preview is pressed.
             self.send(b"STOP\n", force=True)
@@ -525,7 +572,7 @@ class SproutController:
 
         "stop" is a built-in command. Any other word runs the saved preset that uses it.
         This method is only called in PLAYING mode with someone present.
-        
+
         Parameters: text (str) -- The recognized speech text to process.
         """
         # Lowercase and drop [unk], which Vosk reports for sounds it does not know.
@@ -601,9 +648,7 @@ class SproutController:
         if detected == self.person_present:
             return
 
-        self.person_present = detected
-
-        with self.lock: 
+        with self.lock:
             self.person_present = detected # Updates the shared status value used by FastAPI.
 
         self.log("PERSON: " + ("Detected" if detected else "Not detected"))
@@ -627,7 +672,7 @@ class SproutController:
                 self.start_audio()
 
             else:
-            # Stop listening and moving when the person leaves.
+                # Stop listening and moving when the person leaves.
                 self.stop_audio()
                 self.stop_motion()
                 self.reset_gestures()
@@ -666,7 +711,17 @@ class SproutController:
         Send EXHALE now and STOP once the exhale has finished.
         """
         self.send(b"EXHALE\n", force=True)
-        self.schedule(EXHALE_S + 0.1, lambda: self.send(b"STOP\n", force=True))
+
+        # Defines the function that will run once the deflation period has ended.
+        # Instead of only sending STOP, this also updates the action status
+        # so React knows to return to the idle sprite.
+        def finish_deflate():
+            self.send(b"STOP\n", force=True)
+            self.set_action_active(False)
+
+        # Pass the function itself to schedule(), rather than calling it immediately.
+        # process_scheduled() will execute finish_deflate after the delay.
+        self.schedule(EXHALE_S + 0.1, finish_deflate)
 
     def run_stop(self, source="VOICE"):
         """
@@ -691,7 +746,7 @@ class SproutController:
         # "stop" is not affected: it clears the schedule.
         if self.scheduled:
             return False
-        
+
         speed = preset["speed"]
         duration = preset["duration"]
 
@@ -706,8 +761,20 @@ class SproutController:
 
         self.scheduled = [] # The new motion replaces any sequence still waiting
 
+        # Marks the beginning of a preset action after the command has been sent.
+        # Both voice and gesture recognition call run_preset(), so this handles
+        # sprite changes for both types of interaction.
+        #
+        # get_status() will report the extended sprite if Playing mode is selected.
+        self.set_action_active(True)
+
         if ACT_SUPPORTED:
             note = "" # The Arduino runs the whole motion itself
+
+            # TODO: Once ACT is implemented, use Arduino's action-completion
+            # message to call set_action_active(False).
+            # The current Arduino sketch does not support ACT yet.
+
         else:
             # GREET inflates, then Sprout holds. Python ends the hold after the preset's duration.
             hold_s = duration * HOLD_PER_UNIT_S
@@ -767,7 +834,6 @@ class SproutController:
         if self.stable_pose_count >= POSE_STABLE_FRAMES:
             # Only record a pose when it changes, rather than logging every few frames.
             if pose_label != self.stable_pose_label:
-                self.stable_pose_label = pose_label
 
                 # Updates the pose reported to the frontend.
                 with self.lock:
@@ -995,5 +1061,9 @@ class SproutController:
                 self.person_present = False
                 self.running = False
                 self.latest_frame = None
+
+                # Reset the action status so React displays the idle sprite
+                # when the controller shuts down or encounters an error.
+                self.action_active = False
 
             self.log("Sprout controller stopped.")

@@ -1,5 +1,14 @@
+
 import "./App.css";
 import { useEffect, useRef, useState } from "react";
+
+// Maps the sprite names returned by Python to their corresponding image files.
+// Vite serves files in the public folder directly, so "public" is not included in the path.
+const SPROUT_SPRITES = {
+  idle: "/sprites/sprout_idled.png",
+  greeting: "/sprites/sprout_bending.png",
+  extend: "/sprites/sprout_extend.png"
+};
 
 function App() {
   // Stores the latest status received from Python.
@@ -14,7 +23,9 @@ function App() {
     running: false,
     error: null,
     pose: "hands_down",  // Most recent stable gesture
-    last_heard_text: "" // Most recent recognized speech
+    last_heard_text: "", // Most recent recognized speech
+    action_active: false, // Whether Sprout is performing a preset action
+    sprite: "idle" // The sprite currently displayed in the interface
   });
 
   // Stores activity messages received from Python.
@@ -50,6 +61,16 @@ function App() {
   // Message shown under the Save button: {text, kind} where kind is "error" or "success"
   const [formMessage, setFormMessage] = useState(null);
 
+  // Preloads all Sprout sprites when the page first loads.
+  // This allows React to switch between images without waiting for them to load
+  // for the first time when Sprout changes its behavior.
+  useEffect(() => {
+    Object.values(SPROUT_SPRITES).forEach(src => {
+      const image = new Image();
+      image.src = src;
+    });
+  }, []);
+
   useEffect(() => {
     let active = true; // Prevents requests from updating state after cleanup.
 
@@ -66,7 +87,7 @@ function App() {
         })
         .then(data => {
           if (!active) return;
-          
+
           setSproutStatus(data); // Updates the displayed status using the information from Python.
           setConnectionError("");
         })
@@ -83,7 +104,9 @@ function App() {
             person_present: false,
             camera_active: false,
             connected: false,
-            running: false
+            running: false,
+            action_active: false,
+            sprite: "idle" // Return to the default sprite if the backend disconnects.
           }));
         });
     }
@@ -231,7 +254,7 @@ function App() {
   function parseVocabulary(text) {
     // Finds every piece of text between a pair of quotes.
     // Straight quotes " and curly quotes “ ” are both accepted.
-    const quoted = [...text.matchAll(/["“”]([^"“”]+)["“”]/g)].map(match => match[1].trim());
+    const quoted = [...text.matchAll(/\["“”]([^"“”]+)["“”]/g)].map(match => match[1].trim());
 
     // If the user typed no quotes at all, split on commas instead.
     const words = quoted.length > 0 ? quoted : text.split(",").map(word => word.trim());
@@ -353,7 +376,7 @@ function App() {
   // Nothing is saved.
   function previewPreset() {
     setFormMessage(null);
-    
+
     fetch("/preview", {
       method: "POST",
       headers: {"Content-Type": "application/json"},
@@ -440,11 +463,27 @@ function App() {
         setFormMessage({text: error.message, kind: "error"});
         loadPresets(); // The preset may already be gone, so refresh the list either way
       });
-  } 
+  }
 
   // Stores the current mode reported by the Python backend.
   // Used to highlight the corresponding mode button.
   const selectedMode = sproutStatus.mode;
+
+  // Determines which sprite should be displayed based on the status from Python.
+  // If the controller is not running or the Arduino is disconnected,
+  // display the default idle sprite.
+  const spriteName =
+    sproutStatus.running && sproutStatus.connected
+      ? sproutStatus.sprite
+      : "idle";
+
+  // Retrieves the corresponding image path from SPROUT_SPRITES.
+  // Falls back to the idle sprite if Python has not returned a valid sprite name.
+  //
+  // This does not require its own useState because it is derived from sproutStatus.
+  // Whenever sproutStatus changes, React recalculates currentSprite.
+  const currentSprite =
+    SPROUT_SPRITES[spriteName] || SPROUT_SPRITES.idle;
 
   const testingMode = selectedMode === "TESTING"; // Presets and parameters works
   const playingMode = selectedMode === "PLAYING"; // Read-only view of the saved presets
@@ -511,10 +550,20 @@ function App() {
           </div>
         </div>
 
-         {/* Placeholder. */}
+        {/* Displays a visual representation of Sprout's current behavior. */}
         <div className="sprout">
           <p>Sprout</p>
-          <div className="spriteBox"></div>
+
+          <div className="spriteBox">
+            {/* The image source changes whenever Python reports a different sprite. */}
+            {/* React automatically updates the displayed image when currentSprite changes. */}
+            <img
+              src={currentSprite}
+              alt={`Sprout: ${spriteName || "idle"}`}
+              className="sproutSprite"
+              draggable={false}
+            />
+          </div>
         </div>
 
         {/* Mode selection buttons. */}
@@ -618,7 +667,7 @@ function App() {
               >
                 Preview
               </button>
-              <button 
+              <button
                 onClick={stopSprout}
                 disabled={!canPreview}
                 title={canPreview ? "" : "Switch to Testing mode to stop"}>
@@ -655,7 +704,7 @@ function App() {
 
           {/* Choosing the first option ("") clears the form for a new preset. */}
           {/* Usable in Testing and Playing, so saved presets can be viewed in both. */}
-          <select 
+          <select
             value={selectedPresetName}
             disabled={locked}
             onChange={event => selectPreset(event.target.value)}
@@ -681,7 +730,7 @@ function App() {
 
             {/* A dropdown made from <details>, with a checkbox for each gesture. */}
             {playingMode ? (
-              <input 
+              <input
                 type="text"
                 placeholder="No recognized gestures"
                 value={selectedGestureNames}
@@ -718,7 +767,7 @@ function App() {
           {!playingMode && (
             <div className="buttons">
               <button onClick={savePreset} disabled={!testingMode}>Save</button>
-              <button 
+              <button
                 onClick={deletePreset}
                 disabled={!testingMode || !selectedPresetName}
                 title={selectedPresetName ? "" : "Choose a saved preset to delete"}
