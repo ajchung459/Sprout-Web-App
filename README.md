@@ -1,10 +1,6 @@
-# Sprout — Interactive Robot Control Interface
-
-Developed as part of the People and Robots Laboratory at the University of Wisconsin–Madison.
+# Sprout - Web Application
 
 ## Overview
-
-Sprout is a pneumatic soft robot designed to explore human-robot interaction (HRI) through expressive physical deformation and multimodal communication. By changing the shape of its body, Sprout can communicate different behaviors and respond to the people around it.
 
 This web application provides a centralized interface for controlling Sprout, monitoring its perception of its surroundings, and customizing its responses to human gestures and vocal commands.
 
@@ -83,21 +79,6 @@ This project expands upon the original [Sprout Motion Tracking System](https://g
 The application separates user interface logic, perception and behavioral processing, and physical hardware control into three main layers.
 
 ```text
-                    React / Vite
-                 Web User Interface
-                         |
-                  HTTP / REST API
-                         |
-                      FastAPI
-                         |
-               Python SproutController
-                 /       |        \
-                /        |         \
-         OpenCV +      Vosk +     PySerial
-         MediaPipe   sounddevice      |
-             |           |         Arduino
-           Webcam    Microphone      |
-                                Pump + Valves
 ```
 
 The React frontend sends HTTP requests to FastAPI, which validates incoming data and forwards requests to the SproutController.
@@ -109,40 +90,6 @@ Thread-safe queues allow the API server to request hardware actions without dire
 Arduino implements a non-blocking finite state machine using `millis()` to manage inflation, deflation, holding, and breathing sequences while continuing to receive serial commands.
 
 The frontend periodically retrieves controller status and activity logs. Processed camera frames are transmitted through an MJPEG stream, while Sprout's reported behavioral state determines which sprite or animation is displayed.
-
-## Project Structure
-
-```text
-Sprout/
-├── arduino/
-│   └── sprout_states/
-│       └── sprout_states.ino
-│
-├── backend/
-│   ├── main.py
-│   ├── sprout_controller.py
-│   ├── presets.py
-│   └── vocabulary.py
-│
-├── models/
-│   └── vosk-model-small-en-us-0.15/
-│
-├── public/
-│   └── sprites/
-│       ├── sprout_idled.png
-│       ├── sprout_extend.png
-│       └── sprout_greet.webp
-│
-├── src/
-│   ├── App.jsx
-│   ├── App.css
-│   └── main.jsx
-│
-├── .gitignore
-├── package.json
-├── vite.config.js
-└── README.md
-```
 
 ### Main Files
 
@@ -160,11 +107,11 @@ Sprout/
 
 ### 1. Prerequisites
 
-Install the following before running the application:
+Install/acquire the following before running the application:
 
 - Git
-- Node.js and npm
-- Python 3.11 or another compatible Python version
+- Node.js and npm (npm install) 
+- Python 3.12.6 or another compatible Python version
 - Arduino IDE
 - A webcam and microphone
 - An Arduino connected to Sprout's pneumatic hardware
@@ -197,7 +144,7 @@ This installs React, Vite, and the other frontend dependencies specified in `pac
 Create a virtual environment to isolate the backend's dependencies from other Python projects.
 
 ```bash
-python3.11 -m venv .venv
+python3.12 -m venv .venv
 ```
 
 Activate the environment on macOS or Linux:
@@ -546,97 +493,6 @@ The Speed slider value is saved with each preset but does not currently change t
 The `ACT` command should only be enabled once the corresponding Arduino firmware, hardware compatibility, motion timing, and safe operating limits have been implemented and verified.
 
 The digital visualization currently reflects software-reported behavioral states rather than sensor measurements of pressure or deformation.
-
-## Troubleshooting
-
-### Arduino connection failed
-
-- Verify that Arduino is connected.
-- Confirm that `PORT` matches the connected device.
-- Close Arduino IDE's Serial Monitor.
-- Check that the correct firmware has been uploaded.
-
-### Camera unavailable or "Frame grab failed"
-
-- Check camera permissions.
-- Close other applications that may be using the webcam.
-- Verify `CAM_INDEX`.
-- Check that the OpenCV camera backend is appropriate for the operating system.
-- Restart the Python backend.
-
-### HTTP 503 when selecting a mode
-
-The controller may not have initialized successfully or may have stopped after encountering a hardware or camera error.
-
-Check the Python terminal and application activity log for the underlying error.
-
-### Vosk model not found
-
-Verify that the extracted model is located at:
-
-```text
-models/vosk-model-small-en-us-0.15/
-```
-
-### MediaPipe has no attribute "solutions"
-
-The installed MediaPipe version may not support the legacy Pose API used by the controller.
-
-With the virtual environment activated, run:
-
-```bash
-python -m pip install mediapipe==0.10.21
-```
-
-### Sprout images or animations are not displayed
-
-Verify that the files are located in:
-
-```text
-public/sprites/
-```
-
-Check that their filenames and extensions exactly match the paths defined in `App.jsx`.
-
-The greeting animation can be tested independently by opening:
-
-```text
-http://localhost:5173/sprites/sprout_greet.webp
-```
-
-### Frontend cannot connect to the backend
-
-Verify that both servers are running and that the API proxy in `vite.config.js` points to:
-
-```text
-http://127.0.0.1:8000
-```
-
-## Shutting Down
-
-Stop the frontend and backend by pressing `Ctrl+C` in their respective terminals.
-
-During normal backend shutdown, the controller requests deflation and releases the camera, microphone, pose estimation model, and serial connection.
-
-Deactivate the Python virtual environment:
-
-```bash
-deactivate
-```
-
-Ensure that Sprout is in a safe physical state before disconnecting its hardware. Turning off the pump does not necessarily release retained air pressure.
-
-## Future Development
-
-- Parameterized pneumatic actuation through the `ACT` command
-- Hardware-supported inflation speed and strength control
-- Additional gesture classifications
-- Expanded expressive behaviors and motion sequences
-- Additional animated representations of Sprout
-- Closer synchronization between physical motion and digital visualization
-- Improved person detection robustness
-- Expanded audio-based expression and interaction
-- User evaluation of gesture recognition and interface usability
 
 ## Related Resources
 
