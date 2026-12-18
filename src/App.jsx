@@ -1,12 +1,14 @@
-
 import "./App.css";
 import { useEffect, useRef, useState } from "react";
 
-// Maps the sprite names returned by Python to their corresponding image files.
-// Vite serves files in the public folder directly, so "public" is not included in the path.
+// Maps the sprite names reported by Python to the corresponding
+// image and animation files stored in public/sprites.
+//
+// Animated WebP files are displayed using the same img element
+// as static PNG files. The browser handles animation playback.
 const SPROUT_SPRITES = {
   idle: "/sprites/sprout_idled.png",
-  greeting: "/sprites/sprout_bending.png",
+  greeting: "/sprites/sprout_greet.webp",
   extend: "/sprites/sprout_extend.png"
 };
 
@@ -555,16 +557,20 @@ function App() {
           <p>Sprout</p>
 
           <div className="spriteBox">
-            {/* The image source changes whenever Python reports a different sprite. */}
-            {/* React automatically updates the displayed image when currentSprite changes. */}
-            <img
-              src={currentSprite}
-              alt={`Sprout: ${spriteName || "idle"}`}
-              className="sproutSprite"
-              draggable={false}
-            />
-          </div>
-        </div>
+          {/* Both static PNGs and animated WebPs can be displayed
+          using the img element.
+
+          The key changes only when the sprite changes, causing
+          React to recreate the image element when switching states.
+          This helps restart the animation when entering Greeting mode. */}
+          <img
+          key={currentSprite}
+          className="sproutSprite"
+          src={currentSprite}
+          alt={`Sprout: ${spriteName || "idle"}`}
+          />
+      </div>
+    </div>
 
         {/* Mode selection buttons. */}
         <div className="modes">
