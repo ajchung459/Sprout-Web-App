@@ -14,6 +14,11 @@ enum Mode { //enum defines set of named values
 
 Mode mode = MODE_IDLE; // Store current operating mode - Sprout is idle until command or gesture arrives
 
+// Limits for the INFLATE command, in milliseconds
+// 2200 ms is the longest inflation Sprout already did (the GREET command)
+const long INFLATE_MIN_MS = 200;
+const long INFLATE_MAX_MS = 5000;
+
 unsigned long modeStart = 0; // Time (in ms since Arduino startup) when an action began/current mode started - used to determine when to transition to next action
 unsigned long actionDuration = 0; // Duration (in ms) of the current action - how long the current action should last & used to determine when to transition to next action
 
@@ -265,6 +270,16 @@ void handleCommand(String cmd) {
   else if (cmd == "PLAY_LEFT") {
     // Moderate burst, hold 3 sec, then exhale
     startGestureSequence("left hand moderate burst", 650);
+  }
+  else if (cmd.startsWith("INFLATE ")) {
+    // "INFLATE 1500" inflates for 1500 ms and then holds. The time is clamped to the limits above.
+    long ms = cmd.substring(8).toInt(); // toInt() returns 0 if the text is not a number
+
+    if (ms <= 0) {
+      Serial.println("BAD INFLATE VALUE");
+    } else {
+      startTimedInhale((unsigned long) constrain(ms, INFLATE_MIN_MS, INFLATE_MAX_MS), "inflate");
+    }
   }
   else { // Command unrecognized - print to serial for debugging
     Serial.print("UNKNOWN CMD: ");

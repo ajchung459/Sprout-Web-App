@@ -103,7 +103,7 @@ class PresetIn(BaseModel):
     name: str = Field(min_length=1, max_length=40)
     words: list[str] = [] # Any of these spoken words triggers the preset
     gestures: list[str] = [] # Any of these gestures triggers the preset
-    speed: int = Field(ge=1, le=10) # ge = greater or equal, le = less or equal
+    amplitude: int = Field(ge=1, le=10) # ge = greater or equal, le = less or equal
     duration: int = Field(ge=1, le=10)
 
 @app.get("/presets")
@@ -167,7 +167,7 @@ def save_preset(preset: PresetIn):
         "name": name,
         "words": words,
         "gestures": gestures,
-        "speed": preset.speed,
+        "amplitude": preset.amplitude,
         "duration": preset.duration
     }
 
@@ -199,16 +199,16 @@ class PreviewIn(BaseModel):
     """
     The shape of a preview request sent by React: just the two slider values.
     """
-    speed: int = Field(ge=1, le=10)
+    amplitude: int = Field(ge=1, le=10)
     duration: int = Field(ge=1, le=10)
 
 @app.post("/preview")
 def preview(request: PreviewIn):
     """
-    Runs the greet motion once with the given speed and duration, without saving anything.
+    Runs the greet motion once with the given amplitude and duration, without saving anything.
     """
     try:
-        controller.preview(request.speed, request.duration)
+        controller.preview(request.amplitude, request.duration)
     except RuntimeError as error:
         raise HTTPException(status_code=503, detail=str(error)) # 503 = not available
     except ValueError as error:

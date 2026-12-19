@@ -57,7 +57,7 @@ function App() {
   const [presetName, setPresetName] = useState("");
   const [vocabularyText, setVocabularyText] = useState(""); // Raw text such as "hello", "hi"
   const [selectedGestures, setSelectedGestures] = useState([]); // Gesture ids such as "left_hand_up"
-  const [speed, setSpeed] = useState(5);
+  const [amplitude, setAmplitude] = useState(5);
   const [duration, setDuration] = useState(5);
 
   // Message shown under the Save button: {text, kind} where kind is "error" or "success"
@@ -276,7 +276,7 @@ function App() {
     setPresetName("");
     setVocabularyText("");
     setSelectedGestures([]);
-    setSpeed(5);
+    setAmplitude(5);
     setDuration(5);
   }
 
@@ -296,7 +296,7 @@ function App() {
     setPresetName(preset.name);
     setVocabularyText(formatVocabulary(preset.words));
     setSelectedGestures(preset.gestures);
-    setSpeed(preset.speed);
+    setAmplitude(preset.amplitude);
     setDuration(preset.duration);
   }
 
@@ -344,7 +344,7 @@ function App() {
         name,
         words,
         gestures: selectedGestures,
-        speed,
+        amplitude,
         duration
       })
     })
@@ -382,7 +382,7 @@ function App() {
     fetch("/preview", {
       method: "POST",
       headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({speed, duration})
+      body: JSON.stringify({amplitude, duration})
     })
       .then(async response => {
         // The reply is JSON whether it worked or not.
@@ -396,7 +396,7 @@ function App() {
       })
       .then(() => {
         setFormMessage({
-          text: `Previewing with speed ${speed} and duration ${duration}.`,
+          text: `Previewing with amplitude ${amplitude} and duration ${duration}.`,
           kind: "success"
         });
       })
@@ -651,9 +651,9 @@ function App() {
         <div className={`settings ${locked ? "locked" : ""} ${playingMode ? "playing" : ""}`}>
           <div className="parameters">
             <div className="slider">
-              <label>Speed</label>
-              <input type="range" min="1" max="10" value={speed} disabled={!testingMode} onChange={event => setSpeed(Number(event.target.value))} />
-              <span className="sliderValue">{speed}</span>
+              <label>Amplitude</label>
+              <input type="range" min="1" max="10" value={amplitude} disabled={!testingMode} onChange={event => setAmplitude(Number(event.target.value))} />
+              <span className="sliderValue">{amplitude}</span>
             </div>
 
             <div className="slider">
@@ -682,6 +682,7 @@ function App() {
             </div>
           )}
 
+          {/* Divider */}
           {!playingMode && (
             <div>
               <hr style={{ border: 'none', borderTop: '1px solid #ccc', margin: '5px 0' }} />

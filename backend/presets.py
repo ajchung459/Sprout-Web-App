@@ -82,7 +82,7 @@ def save_preset(preset):
     already uses any of this preset's words or gestures, a ValueError is 
     raised instead of overwriting anything.
     
-    Parameters: preset (dict) -- Must contain name, words (list), gestures (list), speed, duration.
+    Parameters: preset (dict) -- Must contain name, words (list), gestures (list), amplitude, duration.
     
     Returns: dict -- The preset that was stored.
     """
@@ -134,7 +134,7 @@ def get_version():
 def all_words():
     """
     Returns every word or phrase used by any preset (no repeats).
-    The controller adds these to the speed recognizer's vocabulary.
+    The controller adds these to the speech recognizer's vocabulary.
     """
     with _lock:
         data = _read_all()
@@ -186,7 +186,7 @@ def find_by_text(text):
 
 # Presets created the first time Sprout runs.
 DEFAULT_PRESETS = [
-    {"name": "greet", "words": ["greet"], "gestures": [], "speed": 5, "duration": 5}
+    {"name": "greet", "words": ["greet"], "gestures": [], "amplitude": 5, "duration": 5}
 ]
 
 def seed_defaults():

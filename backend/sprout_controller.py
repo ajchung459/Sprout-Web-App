@@ -12,10 +12,10 @@ from collections import deque # Deque : stores a limited number of recent log me
 from vosk import Model, KaldiRecognizer # Vosk : performs speech recognition on microphone audio using a pre-trained model
 # Model loads the speech recognition model.
 # KaldiRecognizer processes audio using that model.
-import presets # Saved presets: which words and gestures trigger which speed and duration
+import presets # Saved presets: which words and gestures trigger which amplitude and duration
 
 
-PORT = "/dev/cu.usbmodem11301" # Must match the port of the Arduino (check Arduino IDE -> Tools -> Port)
+PORT = "/dev/cu.usbmodem1101" # Must match the port of the Arduino (check Arduino IDE -> Tools -> Port)
 BAUD = 9600 # Serial communication speed measured in bits per second (Must match Arduino's baud rate)
 
 CAM_INDEX = 0 # Default camera
@@ -35,14 +35,24 @@ STATE_GREETING = "GREETING"
 STATE_PLAYING = "PLAYING"
 STATE_TESTING = "TESTING"
 
-# Set to True once the Arduino sketch understands "ACT <speed> <duration>"
-# While False, a preset sends the existing GREET command, and Python times the hold itself.
-ACT_SUPPORTED = False
-
 # Timing in seconds. These match the Arduino's sketch's timings, plus a small margin.
 EXHALE_S = 1.6 # Time the Arduino takes to deflate
-GREET_S = 2.4 # The Arduino's GREET inflates for 2.2 seconds
 HOLD_PER_UNIT_S = 1.0 # Each unit of a preset's duration is this many seconds of holding
+
+# Amplitude is how far Sprout inflated. The pump runs longer for a bigger amplitude.
+# Amplitude 1 inflates for AMPLITUDE_MIN_MS and amplitude 10 for AMPLITUDE_MAX_MS.
+# AMPLITUDE_MAX_MS is what amplitude 10 inflates for. It must not be above INFLATE_MAX_MS in the sketch.
+# Tune AMPLITUDE_MIN_MS by testing: it should be the smallest inflation that gives a visible distortion.
+AMPLITUDE_MIN_MS = 400
+AMPLITUDE_MAX_MS = 4500 # Capable of 5000, but 4500 felt safer
+
+def amplitude_to_ms(amplitude):
+    """
+    Converts an amplitude (1-10) into how many milliseconds the pump inflates Sprout.
+    1 is the smallest inflation and 10 is the full inflation. The values in between are evenly spaced.
+    """
+    amplitude = max(1, min(10, amplitude)) # Keep it inside 1-10
+    return max(AMPLITUDE_MIN_MS, round(AMPLITUDE_MIN_MS + (amplitude - 1) / 9 * (AMPLITUDE_MAX_MS - AMPLITUDE_MIN_MS)))
 
 # Voice commands that always exist. Presets cannot use these words.
 BASE_WORDS = ["stop"]
@@ -74,7 +84,7 @@ class SproutController:
         self.mp_drawing = mp.solutions.drawing_utils # Draws the pose landmarks on the webcam image for visualization
 
         self.mode_q = queue.Queue() # Stores mode requests from the GUI
-        self.preview_q = queue.Queue() # Stores Preview requests from the GUI, as (speed, duration)
+        self.preview_q = queue.Queue() # Stores Preview requests from the GUI, as (amplitude, duration)
         self.stop_requested = threading.Event() # Set when the GUI's stop button is pressed
         self.audio_q = queue.Queue() # Stores microphone audio blocks
 
@@ -255,13 +265,13 @@ class SproutController:
         # This avoids having FastAPI and the worker send Arduino commands independently.
         self.mode_q.put(new_state)
 
-    def preview(self, speed, duration):
+    def preview(self, amplitude, duration):
         """
-        Queues a preview: the greet motion with this speed and duration, without saving anything.
+        Queues a preview: the greet motion with this amplitude and duration, without saving anything.
         Only allowed in TESTING mode
 
         Parameters:
-        speed (int) -- Preview speed (1-10).
+        amplitude (int) -- Preview amplitude (1-10).
         duration (int) -- Preview hold time (1-10).
 
         Raises RuntimeError if the controller or Arduino is not ready,
@@ -279,7 +289,7 @@ class SproutController:
             raise ValueError("Sprout is still moving. Try again in a moment.")
 
         # The worker runs it during its next loop iteration.
-        self.preview_q.put((speed, duration))
+        self.preview_q.put((amplitude, duration))
 
     def request_stop(self):
         """
@@ -733,12 +743,12 @@ class SproutController:
 
     def run_preset(self, preset):
         """
-        Runs a preset: the greet motion with the preset's speed and duration.
+        Runs a preset: the greet motion with the preset's amplitude and duration.
 
-        speed: how fast Sprout reaches full inflation (used once ACT_SUPPORTED is True)
+        amplitude: how far Sprout inflates (the pump inflates for longer for a bigger value)
         duration: how long Sprout holds the inflated position, then it deflates
 
-        Parameters: preset (dict) -- The preset (name, words, gestures, speed, duration).
+        Parameters: preset (dict) -- The preset (name, words, gestures, amplitude, duration).
 
         Returns: bool -- True if the preset ran, False if it was skipped (cooldown)
         """
@@ -746,15 +756,15 @@ class SproutController:
         # "stop" is not affected: it clears the schedule.
         if self.scheduled:
             return False
-
-        speed = preset["speed"]
+        
+        amplitude = preset["amplitude"]
         duration = preset["duration"]
+        hold_s = duration * HOLD_PER_UNIT_S
 
-        if ACT_SUPPORTED:
-            command = f"ACT {speed} {duration}\n".encode()
-        else:
-            command = b"GREET\n"
-
+        inflate_ms = amplitude_to_ms(amplitude)
+        command = f"INFLATE {inflate_ms}\n".encode()
+        inflate_s = inflate_ms / 1000 + 0.2 # A small margin for the Arduino's own timing
+    
         # allow_repeat lets the same preset trigger again once the cooldown has passed.
         if not self.send(command, allow_repeat=True):
             return False
@@ -768,22 +778,10 @@ class SproutController:
         # get_status() will report the extended sprite if Playing mode is selected.
         self.set_action_active(True)
 
-        if ACT_SUPPORTED:
-            note = "" # The Arduino runs the whole motion itself
+        self.schedule(inflate_s + hold_s, self.begin_deflate)
 
-            # TODO: Once ACT is implemented, use Arduino's action-completion
-            # message to call set_action_active(False).
-            # The current Arduino sketch does not support ACT yet.
-
-        else:
-            # GREET inflates, then Sprout holds. Python ends the hold after the preset's duration.
-            hold_s = duration * HOLD_PER_UNIT_S
-            self.schedule(GREET_S + hold_s, self.begin_deflate)
-            note = " (ACT not enabled yet: speed is ignored, hold is timed here)"
-
-        self.log(f'PRESET: "{preset["name"]}" speed={speed} duration={duration}{note}')
+        self.log(f'PRESET: "{preset["name"]}" amplitude={amplitude} duration={duration} (inflate {inflate_ms} ms)')
         return True
-
 
     # map stable hand gestures to Arduino commands if Sprout is in playing mode
     def handle_play_pose(self, pose_label):
@@ -866,7 +864,7 @@ class SproutController:
         """
         while True:
             try:
-                speed, duration = self.preview_q.get_nowait()
+                amplitude, duration = self.preview_q.get_nowait()
             except queue.Empty:
                 break
 
@@ -875,7 +873,7 @@ class SproutController:
                 self.log("PREVIEW: skipped (the mode changed)")
                 continue
 
-            ran = self.run_preset({"name": "preview", "speed": speed, "duration": duration})
+            ran = self.run_preset({"name": "preview", "amplitude": amplitude, "duration": duration})
 
             if not ran:
                 self.log("PREVIEW: skipped (Sprout is busy)")
